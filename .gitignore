@@ -1,0 +1,29 @@
+
+# Build outputs
+**/bin/
+**/obj/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# Visual Studio Code
+.vscode/
+
+# User-specific configuration and secrets
+appsettings.dev.json
+appsettings.*.local.json
+.env
+.env.*
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Application configuration containing secrets
+src/EmployeeVisaManagement.Api/appsettings.json
+src/EmployeeVisaManagement.Api/appsettings.Development.json

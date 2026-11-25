@@ -1,0 +1,22 @@
+using EmployeeVisaManagement.Application.DTOs;
+using EmployeeVisaManagement.Shared;
+
+namespace EmployeeVisaManagement.Application.Interfaces;
+
+public interface IIdentityService
+{
+    Task<bool> EmailExistsAsync(string email);
+
+    Task<bool> CheckPasswordAsync(
+        string userId,
+        string password);
+    Task<(UserDto? User, List<string> Errors)> CreateUserAsync(
+        string fullName,
+        string email,
+        string password,
+        string initials);
+    Task<UserDto?> AuthenticateAsync(
+    string email,
+    string password);
+    Task<UserDto?> GetUserByIdAsync(string userId);
+}

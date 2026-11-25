@@ -1,0 +1,172 @@
+
+using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.CreateEmployee;
+using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.UpdateEmployeeRecord;
+using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.UpdateRenewalDecision;
+using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.GetSingleEmployee;
+using static EmployeeVisaManagement.Shared.Responses.ApiResponse<EmployeeVisaManagement.Application.DTOs.EmployeeDto>;
+using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.GetAllEmployees;
+using System.Security.Claims;
+using EmployeeVisaManagement.Application.DTOs;
+using EmployeeVisaManagement.Shared.Responses;
+using MediatR;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace EmployeeVisaManagement.Api.Controllers;
+
+[ApiController]
+[Route("api/v1/[controller]")]
+[Authorize]
+public class EmployeesController(IMediator mediator) : ControllerBase
+{
+    [HttpPost]
+    public async Task<IActionResult> CreateEmployee(
+        [FromBody] EmployeeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        if (userId is null)
+            return Unauthorized(ApiResponse<EmployeeDto>.Failure("User not authenticated", null));
+
+        var command = new CreateEmployeeCommand(
+            request.FullName,
+            request.Sex,
+            request.PermitType,
+            request.PermitExpiryDate,
+            request.Subsidiary,
+            request.Qualifications,
+            request.RenewalDecision,
+            userId
+        );
+
+        var result = await mediator.Send(command, cancellationToken);
+
+        if (!result.IsSuccess)
+            return BadRequest(ApiResponse<EmployeeDto>.Failure("Employee creation failed",result.Errors));
+
+        return StatusCode(
+            StatusCodes.Status201Created,
+            ApiResponse<EmployeeDto>.Success(
+                result.Value!,
+                "Employee created successfully"));
+    }
+
+    [HttpPut("{id:guid}")]
+    public async Task<IActionResult> UpdateEmployee(
+        Guid id,
+        [FromBody] EmployeeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        if (userId is null)return Unauthorized(ApiResponse<EmployeeDto>.Failure("User not authenticated", null));
+
+        var command = new UpdateEmployeeCommand(
+            id,
+            request.FullName,
+            request.Sex,
+            request.PermitType,
+            request.PermitExpiryDate,
+            request.Subsidiary,
+            request.Qualifications,
+            request.RenewalDecision,
+            userId
+        );
+
+        var result = await mediator.Send(command, cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            if (result.Errors.Contains("Employee Not Found"))
+            return NotFound(ApiResponse<EmployeeDto>.Failure("Employee Not Found",result.Errors));
+
+            return BadRequest(
+                ApiResponse<EmployeeDto>.Failure(
+                    "Employee update failed",
+                    result.Errors));
+        }
+
+        return Ok(
+            ApiResponse<EmployeeDto>.Success(
+                result.Value!,
+                "Employee updated successfully"));
+    }
+
+    [HttpPatch("{id:guid}/renewal-decision")]
+    public async Task<IActionResult> UpdateRenewalDecision(
+        Guid id,
+        [FromBody] UpdateRenewalDecisionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        if (userId is null)
+        return Unauthorized(ApiResponse<EmployeeDto>.Failure("User not authenticated", null));
+
+        var command = new UpdateRenewalDecisionCommand(
+            id,
+            request.RenewalDecision,
+            userId
+        );
+
+        var result = await mediator.Send(command, cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            if (result.Errors.Contains("Employee Not Found"))
+                return NotFound(ApiResponse<EmployeeDto>.Failure("Employee Not Found",result.Errors));
+
+            return BadRequest(
+                ApiResponse<EmployeeDto>.Failure(
+                    "Renewal decision update failed",
+                    result.Errors));
+        }
+
+        return Ok(
+            ApiResponse<EmployeeDto>.Success(
+                result.Value!,
+                "Renewal decision updated successfully"));
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GetAllEmployees(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        [FromQuery] string? searchTerm = null,
+        CancellationToken cancellationToken = default)
+    {
+        var query = new GetAllEmployeesQuery(
+            page,
+            pageSize,
+            searchTerm);
+
+        var result = await mediator.Send(query, cancellationToken);
+
+        if (!result.IsSuccess)
+            return BadRequest(ApiResponse<PaginatedResponse<EmployeeDto>>.Failure("Unable to retrieve employees",result.Errors));
+
+        return Ok(
+            ApiResponse<PaginatedResponse<EmployeeDto>>.Success(
+                result.Value!,
+                "Employees retrieved successfully"));
+    }
+
+    [HttpGet("{id:guid}")]
+    public async Task<IActionResult> GetEmployeeById(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var query = new GetSingleEmployeeQuery(id);
+
+        var result = await mediator.Send(query, cancellationToken);
+
+        if (!result.IsSuccess)
+            return NotFound(ApiResponse<EmployeeDto>.Failure("Employee Not Found",result.Errors));
+
+        return Ok(
+            ApiResponse<EmployeeDto>.Success(
+                result.Value!,
+                "Employee retrieved successfully"));
+    }
+}
