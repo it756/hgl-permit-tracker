@@ -1,5 +1,6 @@
 using EmployeeVisaManagement.Application.DTOs;
 using EmployeeVisaManagement.Application.Interfaces;
+using EmployeeVisaManagement.Domain.Enums;
 using EmployeeVisaManagement.Shared;
 using MediatR;
 
@@ -23,14 +24,19 @@ public class GetEmployeeByIdQueryHandler(
         return Result<EmployeeDto>.Success(new EmployeeDto
         {
             Id = employee.Id,
+            EmployeeId = employee.EmployeeId,
             FullName = employee.FullName,
             Sex = employee.Sex,
             PermitType = employee.PermitType,
             PermitExpiryDate = employee.PermitExpiryDate,
+            PermitStatus = PermitStatusResolver.Resolve(employee.PermitExpiryDate, DateOnly.FromDateTime(DateTime.UtcNow)),
             Subsidiary = employee.Subsidiary,
             Qualifications = employee.Qualifications,
             RenewalDecision = employee.RenewalDecision,
-            CreatedAt = employee.CreatedAt
+            CreatedByUserId = employee.CreatedByUserId,
+            CreatedAt = employee.CreatedAt,
+            UpdatedAt = employee.UpdatedAt,
+            UpdatedByUserId = employee.UpdatedByUserId
         });
     }
 }

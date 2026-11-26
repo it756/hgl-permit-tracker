@@ -17,7 +17,12 @@ public class TokenService : ITokenService
         _config = config;
     }
 
-    public string GenerateAccessToken(string userId, string name, string email)
+    public string GenerateAccessToken(
+        string userId,
+        string name,
+        string email,
+        IEnumerable<string> roles,
+        string securityStamp)
     {
         //get jwt settings from appsettings.development.json
         var secret = _config["Jwt:Secret"];
@@ -25,13 +30,15 @@ public class TokenService : ITokenService
         var Audience = _config["Jwt:Audience"];
         var expiryMinutes = int.Parse(_config["Jwt:ExpiryMinutes"]!);
 
-        var claims = new[]
+        var claims = new List<Claim>
         {
             new Claim(JwtRegisteredClaimNames.Sub, userId),
             new Claim(JwtRegisteredClaimNames.Name, name),
             new Claim(JwtRegisteredClaimNames.Email, email),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
+        claims.AddRange(roles.Select(role => new Claim(ClaimTypes.Role, role)));
+        claims.Add(new Claim("security_stamp", securityStamp));
 
         //get key and signingCredentials
         var key = new SymmetricSecurityKey(

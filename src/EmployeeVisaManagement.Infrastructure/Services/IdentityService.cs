@@ -1,13 +1,17 @@
 using EmployeeVisaManagement.Application.DTOs;
 using EmployeeVisaManagement.Application.Interfaces;
 using EmployeeVisaManagement.Infrastructure.Data;
+using EmployeeVisaManagement.Infrastructure.Identity;
 using EmployeeVisaManagement.Shared;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 
 namespace EmployeeVisaManagement.Infrastructure.Identity.Services;
 
 public sealed class IdentityService(
-    UserManager<ApplicationUser> userManager, SignInManager<ApplicationUser> signInManager) : IIdentityService
+    UserManager<ApplicationUser> userManager,
+    SignInManager<ApplicationUser> signInManager,
+    ApplicationDbContext context) : IIdentityService
 {
     public async Task<bool> EmailExistsAsync(string email)
     {
@@ -41,17 +45,14 @@ public sealed class IdentityService(
 
             return (null, errors);
         }
-    var userDto = new UserDto
-    {
-        Id = user.Id,
-        FullName = user.FullName,
-        Email = user.Email!,
-        Initials = user.Initials,
-        EnableNotifications = user.EnableNotifications,
-        CreatedAt = user.CreatedAt,
-        LastUpdatedAt = user.LastUpdatedAt
-    };
-    return (userDto, new List<string>());
+
+        var roleResult = await userManager.AddToRoleAsync(user, IdentityRoleNames.Hr);
+        if (!roleResult.Succeeded)
+        {
+            await userManager.DeleteAsync(user);
+            return (null, roleResult.Errors.Select(error => error.Description).ToList());
+        }
+        return (await ToUserDtoAsync(user), new List<string>());
     }
 
     public async Task<bool> CheckPasswordAsync(
@@ -82,16 +83,7 @@ public sealed class IdentityService(
         if (!result.Succeeded)
             return null;
 
-        return new UserDto
-        {
-            Id = user.Id,
-            FullName = user.FullName,
-            Email = user.Email!,
-            Initials = user.Initials,
-            EnableNotifications = user.EnableNotifications,
-            CreatedAt = user.CreatedAt,
-            LastUpdatedAt = user.LastUpdatedAt
-        };
+        return await ToUserDtoAsync(user);
     }
 
 
@@ -102,16 +94,91 @@ public sealed class IdentityService(
         if (user is null)
             return null;
 
-        return new UserDto
-        {
-            Id = user.Id,
-            FullName = user.FullName,
-            Email = user.Email!,
-            Initials = user.Initials,
-            EnableNotifications = user.EnableNotifications,
-            CreatedAt = user.CreatedAt,
-            LastUpdatedAt = user.LastUpdatedAt
-        };
+        return await ToUserDtoAsync(user);
     }
+
+    public async Task<List<UserDto>> GetAllUsersAsync()
+    {
+        var users = await userManager.Users
+            .OrderBy(user => user.FullName)
+            .ThenBy(user => user.Email)
+            .ToListAsync();
+        var result = new List<UserDto>(users.Count);
+        foreach (var user in users)
+            result.Add(await ToUserDtoAsync(user));
+        return result;
+    }
+
+    public async Task<(UserDto? User, List<string> Errors)> SetUserRoleAsync(
+        string actorUserId,
+        string targetUserId,
+        string role)
+    {
+        if (role is not (IdentityRoleNames.AdminHr or IdentityRoleNames.Hr))
+            return (null, ["Role must be 'Admin HR' or 'HR'."]);
+
+        var actor = await userManager.FindByIdAsync(actorUserId);
+        if (actor is null || !await userManager.IsInRoleAsync(actor, IdentityRoleNames.AdminHr))
+            return (null, ["Only Admin HR users can change user roles."]);
+
+        var user = await userManager.FindByIdAsync(targetUserId);
+        if (user is null)
+            return (null, ["User not found."]);
+
+        var currentRoles = await userManager.GetRolesAsync(user);
+        if (currentRoles.Count == 1 && currentRoles[0] == role)
+            return (await ToUserDtoAsync(user), []);
+
+        if (currentRoles.Contains(IdentityRoleNames.AdminHr) && role == IdentityRoleNames.Hr)
+        {
+            if (user.IsPrimaryAdminHr)
+                return (null, ["The primary Admin HR cannot be demoted."]);
+            if (!actor.IsPrimaryAdminHr)
+                return (null, ["Only the primary Admin HR can demote another Admin HR."]);
+
+            var admins = await userManager.GetUsersInRoleAsync(IdentityRoleNames.AdminHr);
+            if (admins.Count <= 1)
+                return (null, ["The last Admin HR user cannot be demoted."]);
+        }
+
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        if (currentRoles.Count > 0)
+        {
+            var removeResult = await userManager.RemoveFromRolesAsync(user, currentRoles);
+            if (!removeResult.Succeeded)
+                return (null, removeResult.Errors.Select(error => error.Description).ToList());
+        }
+
+        var addResult = await userManager.AddToRoleAsync(user, role);
+        if (!addResult.Succeeded)
+        {
+            await transaction.RollbackAsync();
+            return (null, addResult.Errors.Select(error => error.Description).ToList());
+        }
+
+        var stampResult = await userManager.UpdateSecurityStampAsync(user);
+        if (!stampResult.Succeeded)
+        {
+            await transaction.RollbackAsync();
+            return (null, stampResult.Errors.Select(error => error.Description).ToList());
+        }
+
+        await transaction.CommitAsync();
+        return (await ToUserDtoAsync(user), []);
+    }
+
+    private async Task<UserDto> ToUserDtoAsync(ApplicationUser user) => new()
+    {
+        Id = user.Id,
+        FullName = user.FullName,
+        Email = user.Email!,
+        Initials = user.Initials,
+        Roles = (await userManager.GetRolesAsync(user)).ToList(),
+        SecurityStamp = await userManager.GetSecurityStampAsync(user) ?? string.Empty,
+        IsPrimaryAdminHr = user.IsPrimaryAdminHr,
+        EnableNotifications = user.EnableNotifications,
+        CreatedAt = user.CreatedAt,
+        LastUpdatedAt = user.LastUpdatedAt
+    };
 
 }

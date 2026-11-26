@@ -7,6 +7,14 @@ namespace EmployeeVisaManagement.Infrastructure.Repositories;
 
 public class EmployeeRepository(ApplicationDbContext context) : IEmployeeRepository
 {
+    public Task<long> GetNextEmployeeIdNumberAsync(
+        CancellationToken cancellationToken)
+    {
+        return context.Database
+            .SqlQuery<long>($"SELECT nextval('public.\"EmployeeIdSequence\"') AS \"Value\"")
+            .SingleAsync(cancellationToken);
+    }
+
     public async Task<Employee> AddAsync(
         Employee employee,
         CancellationToken cancellationToken)
@@ -15,6 +23,19 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
 
         await context.SaveChangesAsync(cancellationToken);
 
+        return employee;
+    }
+
+    public async Task<Employee> AddWithAuditAsync(
+        Employee employee,
+        AuditLog auditLog,
+        CancellationToken cancellationToken)
+    {
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        await context.Employees.AddAsync(employee, cancellationToken);
+        await context.AuditLogs.AddAsync(auditLog, cancellationToken);
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return employee;
     }
 
@@ -28,6 +49,14 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
                 cancellationToken);
     }
 
+    public Task<List<Employee>> GetAllAsync(
+        CancellationToken cancellationToken)
+    {
+        return context.Employees
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task UpdateAsync(
         Employee employee,
         CancellationToken cancellationToken)
@@ -35,6 +64,18 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
         context.Employees.Update(employee);
 
         await context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task UpdateWithAuditAsync(
+        Employee employee,
+        AuditLog auditLog,
+        CancellationToken cancellationToken)
+    {
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        context.Employees.Update(employee);
+        await context.AuditLogs.AddAsync(auditLog, cancellationToken);
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task<(List<Employee> Employees, int TotalCount)> GetPagedAsync(

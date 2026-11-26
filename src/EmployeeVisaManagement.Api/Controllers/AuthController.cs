@@ -18,6 +18,8 @@ namespace EmployeeVisaManagement.Api.Controllers;
 [Route("api/v1/[controller]")]
 public class AuthController(IMediator mediator) : ControllerBase
 {
+    private const string RefreshTokenCookiePath = "/api/v1/Auth";
+
     [HttpPost("register")]
     public async Task<IActionResult> Register(
         [FromBody] RegisterUserCommand command,
@@ -116,7 +118,7 @@ public class AuthController(IMediator mediator) : ControllerBase
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.None,
-            Path = "/api/v1/auth"
+            Path = RefreshTokenCookiePath
         });
 
         return Ok(
@@ -153,7 +155,7 @@ public class AuthController(IMediator mediator) : ControllerBase
             Secure = true,
             SameSite = SameSiteMode.None,
             Expires = DateTimeOffset.UtcNow.AddDays(7),
-            Path = "/api/v1/auth"
+            Path = RefreshTokenCookiePath
         });
     }
 
@@ -161,6 +163,6 @@ public class AuthController(IMediator mediator) : ControllerBase
         {
            AccessToken = r.AccessToken,
            ExpiresIn = r.ExpiresIn,
-           User = r.User 
+           User = r.User
         };
 }

@@ -1,10 +1,11 @@
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using EmployeeVisaManagement.Domain.Entities;
 
 namespace EmployeeVisaManagement.Infrastructure.Data;
 
-public class ApplicationDbContext: IdentityUserContext<ApplicationUser>
+public class ApplicationDbContext: IdentityDbContext<ApplicationUser, IdentityRole, string>
 {
     public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) :
     base(options)
@@ -13,6 +14,9 @@ public class ApplicationDbContext: IdentityUserContext<ApplicationUser>
     }
     public DbSet<Employee> Employees { get; set; }
     public DbSet<AuditLog> AuditLogs { get; set; }
+    public DbSet<EmployeeSheetProposal> EmployeeSheetProposals { get; set; }
+    public DbSet<EmployeeSheetSyncRun> EmployeeSheetSyncRuns { get; set; }
+    public DbSet<Notification> Notifications { get; set; }
     public DbSet<RefreshToken> RefreshToken { get; set; }
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -26,6 +30,10 @@ public class ApplicationDbContext: IdentityUserContext<ApplicationUser>
         });
 
         builder.HasDefaultSchema("identity");
+
+        builder.HasSequence<long>("EmployeeIdSequence", "public")
+            .StartsAt(1)
+            .IncrementsBy(1);
 
         builder.ApplyConfigurationsFromAssembly(
             typeof(ApplicationDbContext).Assembly);

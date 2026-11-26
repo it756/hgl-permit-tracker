@@ -1,8 +1,10 @@
 using EmployeeVisaManagement.Application.DTOs;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.UpdateEmployeeRecord;
 using EmployeeVisaManagement.Application.Interfaces;
+using EmployeeVisaManagement.Domain.Enums;
 using EmployeeVisaManagement.Shared;
 using MediatR;
+using System.Text.Json;
 
 namespace EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.UpdateEmployeeRecord;
 
@@ -20,6 +22,17 @@ public class UpdateEmployeeCommandHandler(
 
         if (employee is null)
             return Result<EmployeeDto>.Fail("Employee Not Found");
+
+        var before = new
+        {
+            employee.FullName,
+            employee.Sex,
+            employee.PermitType,
+            employee.PermitExpiryDate,
+            employee.Subsidiary,
+            employee.Qualifications,
+            employee.RenewalDecision
+        };
 
         var errors = new List<string>();
 
@@ -52,21 +65,47 @@ public class UpdateEmployeeCommandHandler(
         employee.UpdatedByUserId = request.UpdatedByUserId;
         employee.UpdatedAt = DateTimeOffset.UtcNow;
 
-        await employeeRepository.UpdateAsync(
+        var after = new
+        {
+            employee.FullName,
+            employee.Sex,
+            employee.PermitType,
+            employee.PermitExpiryDate,
+            employee.Subsidiary,
+            employee.Qualifications,
+            employee.RenewalDecision
+        };
+
+        await employeeRepository.UpdateWithAuditAsync(
             employee,
+            new EmployeeVisaManagement.Domain.Entities.AuditLog
+            {
+                Id = Guid.NewGuid(),
+                EntityType = "Employee",
+                EntityId = employee.EmployeeId,
+                Action = "Updated",
+                PerformedByUserId = request.UpdatedByUserId,
+                PerformedAt = employee.UpdatedAt!.Value,
+                Changes = JsonSerializer.Serialize(new { before, after })
+            },
             cancellationToken);
 
         return Result<EmployeeDto>.Success(new EmployeeDto
         {
             Id = employee.Id,
+            EmployeeId = employee.EmployeeId,
             FullName = employee.FullName,
             Sex = employee.Sex,
             PermitType = employee.PermitType,
             PermitExpiryDate = employee.PermitExpiryDate,
+            PermitStatus = PermitStatusResolver.Resolve(employee.PermitExpiryDate, DateOnly.FromDateTime(DateTime.UtcNow)),
             Subsidiary = employee.Subsidiary,
             Qualifications = employee.Qualifications,
             RenewalDecision = employee.RenewalDecision,
-            CreatedAt = employee.CreatedAt
+            CreatedByUserId = employee.CreatedByUserId,
+            CreatedAt = employee.CreatedAt,
+            UpdatedAt = employee.UpdatedAt,
+            UpdatedByUserId = employee.UpdatedByUserId
         });
     }
 }

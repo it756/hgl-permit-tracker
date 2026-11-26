@@ -11,9 +11,6 @@
 # Visual Studio Code
 .vscode/
 
-# User-specific configuration and secrets
-appsettings.dev.json
-appsettings.*.local.json
 .env
 .env.*
 

@@ -34,8 +34,39 @@ public class ContextRepository : IContextRepository
     RefreshToken refreshToken,
     CancellationToken cancellationToken)
     {
+        await using var transaction =
+            await _context.Database.BeginTransactionAsync(cancellationToken);
+
+        // Serialize logins for the same user before revoking and replacing sessions.
+        await _context.Database
+            .SqlQuery<string>($"""
+                SELECT "Id" AS "Value"
+                FROM identity."AspNetUsers"
+                WHERE "Id" = {refreshToken.UserId}
+                FOR UPDATE
+                """)
+            .SingleAsync(cancellationToken);
+
+        var now = DateTimeOffset.UtcNow;
+
+        await _context.RefreshToken
+            .Where(x => x.UserId == refreshToken.UserId && x.RevokedAt == null)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.RevokedAt, now)
+                .SetProperty(x => x.UpdatedAt, (DateTimeOffset?)now),
+                cancellationToken);
+
+        var historyCutoff = now.AddDays(-30);
+
+        await _context.RefreshToken
+            .Where(x =>
+                x.RevokedAt < historyCutoff ||
+                x.ExpiresAt < historyCutoff)
+            .ExecuteDeleteAsync(cancellationToken);
+
         await _context.RefreshToken.AddAsync(refreshToken, cancellationToken);
         await _context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         return refreshToken;
     }

@@ -6,6 +6,8 @@ public class Employee
 {
     public Guid Id { get; set; }
 
+    public string EmployeeId { get; set; } = string.Empty;
+
     public string FullName { get; set; } = string.Empty;
 
     public Sex Sex { get; set; }

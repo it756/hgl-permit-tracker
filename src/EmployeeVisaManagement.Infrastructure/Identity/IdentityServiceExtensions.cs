@@ -18,6 +18,7 @@ public static class IdentityServiceExtensions
                 options.Lockout.AllowedForNewUsers = true;
 
             })
+            .AddRoles<IdentityRole>()
             .AddSignInManager()
             .AddEntityFrameworkStores<ApplicationDbContext>();
 

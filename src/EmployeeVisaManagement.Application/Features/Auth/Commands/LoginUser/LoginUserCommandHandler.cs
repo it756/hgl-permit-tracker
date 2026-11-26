@@ -44,7 +44,9 @@ public class LoginUserCommandHandler(
         var accessToken = tokenService.GenerateAccessToken(
             user.Id,
             user.FullName,
-            user.Email);
+            user.Email,
+            user.Roles,
+            user.SecurityStamp);
 
         var refreshToken = tokenService.GenerateRefreshToken();
 

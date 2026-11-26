@@ -18,8 +18,16 @@ public sealed class RefreshTokenConfiguration
             .IsRequired()
             .HasMaxLength(128);
 
+        builder.Property(x => x.UpdatedAt)
+            .IsRequired(false);
+
         builder.HasIndex(x => x.TokenHash)
             .IsUnique();
+
+        builder.HasIndex(x => x.UserId)
+            .IsUnique()
+            .HasDatabaseName("IX_RefreshToken_UserId_Active")
+            .HasFilter("\"RevokedAt\" IS NULL");
 
         builder.HasOne<ApplicationUser>()
             .WithMany()

@@ -11,8 +11,55 @@ using EmployeeVisaManagement.Application.Interfaces;
 using System.Text;
 using EmployeeVisaManagement.Infrastructure.Services;
 using System.Threading.RateLimiting;
+using Scalar.AspNetCore;
+using System.Text.Json.Serialization;
+using System.Diagnostics;
+using System.Net;
+using System.Security.Claims;
+using EmployeeVisaManagement.Api.Middleware;
+using EmployeeVisaManagement.Api.Logging;
+using EmployeeVisaManagement.Application.Behaviors;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Identity;
+using MediatR;
+using Serilog;
+using Serilog.Events;
 
+Log.Logger = new LoggerConfiguration()
+    .MinimumLevel.Information()
+    .Enrich.FromLogContext()
+    .WriteTo.Console(new UtcJsonFormatter())
+    .CreateBootstrapLogger();
+
+try
+{
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddSerilog((services, loggerConfiguration) => loggerConfiguration
+    .ReadFrom.Services(services)
+    .MinimumLevel.Information()
+    .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
+    .MinimumLevel.Override("System", LogEventLevel.Warning)
+    .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", LogEventLevel.Warning)
+    .Enrich.FromLogContext()
+    .Enrich.WithProperty("Application", "EmployeeVisaManagement.Api")
+    .Enrich.WithProperty("Environment", builder.Environment.EnvironmentName)
+    .WriteTo.Console(new UtcJsonFormatter()));
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = 1;
+    var configuredProxies = builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>();
+    if (configuredProxies is { Length: > 0 })
+    {
+        options.KnownProxies.Clear();
+        options.KnownNetworks.Clear();
+        foreach (var proxy in configuredProxies)
+            if (IPAddress.TryParse(proxy, out var address))
+                options.KnownProxies.Add(address);
+    }
+});
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 
@@ -26,10 +73,15 @@ builder.Services.AddMediatR(configuration =>
     configuration.RegisterServicesFromAssembly(
         Assembly.Load("EmployeeVisaManagement.Application"));
 });
+builder.Services.AddTransient(typeof(IPipelineBehavior<,>), typeof(OperationLoggingBehavior<,>));
 
 //register identity
 builder.Services.AddIdentityServices();
-builder.Services.AddControllers();
+builder.Services.AddControllers().AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.Converters.Add(
+            new JsonStringEnumConverter());
+    });
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
@@ -77,6 +129,29 @@ builder.Services.AddAuthentication(options =>
 })
     .AddJwtBearer(options =>
     {
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+                var tokenStamp = context.Principal?.FindFirst("security_stamp")?.Value;
+                if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(tokenStamp))
+                {
+                    context.Fail("The access token is missing required identity data.");
+                    return;
+                }
+
+                var userManager = context.HttpContext.RequestServices
+                    .GetRequiredService<UserManager<ApplicationUser>>();
+                var user = await userManager.FindByIdAsync(userId);
+                var currentStamp = user is null
+                    ? null
+                    : await userManager.GetSecurityStampAsync(user);
+                if (!string.Equals(tokenStamp, currentStamp, StringComparison.Ordinal))
+                    context.Fail("The access token is no longer valid.");
+            }
+        };
+
         options.TokenValidationParameters = new TokenValidationParameters
         {
 
@@ -116,38 +191,141 @@ builder.Services.AddRateLimiter(options =>
             }));
 
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = (context, _) =>
+    {
+        var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger("EmployeeVisaManagement.Api.RateLimiting");
+        logger.LogWarning(
+            "{EventName} rejected a request from {ClientIp} for {Route}",
+            "Security.RateLimit.Rejected",
+            context.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            context.HttpContext.GetEndpoint()?.DisplayName ?? "unknown");
+        return ValueTask.CompletedTask;
+    };
 });
 
 builder.Services.AddAuthorization();
-
 
 //dependency injection
 builder.Services.AddScoped<IIdentityService, IdentityService>();
 builder.Services.AddScoped<ITokenService, TokenService>();
 builder.Services.AddScoped<IContextRepository, ContextRepository>();
 builder.Services.AddScoped<IEmployeeRepository, EmployeeRepository>();
+builder.Services.AddScoped<IEmployeeSheetProposalRepository, EmployeeSheetProposalRepository>();
+builder.Services.AddScoped<IEmployeeSheetSyncRunRepository, EmployeeSheetSyncRunRepository>();
+builder.Services.AddScoped<INotificationService, NotificationService>();
+builder.Services.AddScoped<INotificationEmailSender, NotificationEmailSender>();
+builder.Services.AddScoped<IEmployeeExcelExporter, EmployeeExcelExporter>();
+builder.Services.Configure<GoogleSheetsOptions>(
+    builder.Configuration.GetSection(GoogleSheetsOptions.SectionName));
+builder.Services.AddScoped<IGoogleSheetsGateway, GoogleSheetsGateway>();
+builder.Services.AddSingleton<IEmployeeSheetSyncCheckLock>(
+    new EmployeeSheetSyncCheckLock(connectionString!));
+builder.Services.AddHostedService<EmployeeSheetSyncBackgroundService>();
+builder.Services.Configure<NotificationEmailOptions>(
+    builder.Configuration.GetSection(NotificationEmailOptions.SectionName));
+builder.Services.AddHostedService<VisaExpiryNotificationBackgroundService>();
 
 
 var app = builder.Build();
 
+await IdentityRoleSeeder.SeedAsync(app.Services, builder.Configuration);
+
+app.UseForwardedHeaders();
+app.UseSerilogRequestLogging(options =>
+{
+    options.MessageTemplate = "{EventName} HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {DurationMs:0.000} ms";
+    options.GetMessageTemplateProperties = (context, requestPath, elapsed, statusCode) =>
+    [
+        new LogEventProperty("RequestMethod", new ScalarValue(context.Request.Method)),
+        new LogEventProperty("RequestPath", new ScalarValue(requestPath)),
+        new LogEventProperty("StatusCode", new ScalarValue(statusCode)),
+        new LogEventProperty("DurationMs", new ScalarValue(elapsed))
+    ];
+    options.GetLevel = (context, _, exception) => exception is not null
+        ? LogEventLevel.Error
+        : context.Response.StatusCode >= StatusCodes.Status500InternalServerError
+            ? LogEventLevel.Warning
+            : context.Response.StatusCode >= StatusCodes.Status400BadRequest
+                ? LogEventLevel.Warning
+                : LogEventLevel.Information;
+    options.EnrichDiagnosticContext = (diagnosticContext, context) =>
+    {
+        diagnosticContext.Set("EventName", "Http.Request.Completed");
+        if (Activity.Current is null)
+            diagnosticContext.Set("TraceId", context.TraceIdentifier);
+        diagnosticContext.Set("ClientIp", context.Connection.RemoteIpAddress?.ToString() ?? "unknown");
+        diagnosticContext.Set("UserId", context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "anonymous");
+    };
+});
+app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
+{
+    var exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
+    if (exception is not null && !OperationLoggingBehavior<object, object>.WasFailureLogged(exception))
+    {
+        var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger("EmployeeVisaManagement.Api.UnhandledException");
+        logger.LogError(
+            "{EventName} failed with {ExceptionType}; stack trace: {StackTrace}",
+            "HttpRequest.UnhandledException", exception.GetType().FullName, exception.StackTrace);
+    }
+
+    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    await context.Response.WriteAsJsonAsync(new
+    {
+        message = "An unexpected error occurred.",
+        traceId = Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier
+    });
+}));
+
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
-    app.UseSwagger();
+    //app.MapOpenApi();
+    app.MapSwagger("/openapi/{documentName}.json");
+    app.MapScalarApiReference(options =>
+    {
+        options.WithOpenApiRoutePattern("/openapi/{documentName}.json");
+    });
+    // Swagger UI
     app.UseSwaggerUI(options =>
     {
         options.SwaggerEndpoint(
-            "/swagger/v1/swagger.json",
+            "/openapi/v1.json",
             "Employee Visa Management API v1");
+
+        options.RoutePrefix = "swagger";
     });
+    app.UseSwagger();
+    //app.UseSwaggerUI(options =>
+    //{
+    //    options.SwaggerEndpoint(
+    //        "/swagger/v1/swagger.json",
+    //        "Employee Visa Management API v1");
+    //});
 }
 
 app.UseHttpsRedirection();
 app.UseRouting();
 app.UseAuthentication();
+app.UseMiddleware<RequestLogContextMiddleware>();
 app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();
 
-app.Run();
+Log.Information("{EventName} started in {Environment}", "Application.Host.Started", app.Environment.EnvironmentName);
+await app.RunAsync();
+Log.Information("{EventName} stopped cleanly", "Application.Host.Stopped");
+}
+catch (Exception exception)
+{
+    Log.Fatal(
+        "{EventName} terminated with {ExceptionType}; stack trace: {StackTrace}",
+        "Application.Host.Terminated", exception.GetType().FullName, exception.StackTrace);
+    Environment.ExitCode = 1;
+}
+finally
+{
+    Log.CloseAndFlush();
+}

@@ -4,16 +4,30 @@ namespace EmployeeVisaManagement.Application.Interfaces;
 
 public interface IEmployeeRepository
 {
+    Task<long> GetNextEmployeeIdNumberAsync(
+        CancellationToken cancellationToken);
+
     Task<Employee> AddAsync(
         Employee employee,
+        CancellationToken cancellationToken);
+    Task<Employee> AddWithAuditAsync(
+        Employee employee,
+        AuditLog auditLog,
         CancellationToken cancellationToken);
     Task<Employee?> GetByIdAsync(
     Guid id,
     CancellationToken cancellationToken);
 
+    Task<List<Employee>> GetAllAsync(
+        CancellationToken cancellationToken);
+
     Task UpdateAsync(
     Employee employee,
     CancellationToken cancellationToken);
+    Task UpdateWithAuditAsync(
+        Employee employee,
+        AuditLog auditLog,
+        CancellationToken cancellationToken);
 
     Task<(List<Employee> Employees, int TotalCount)> GetPagedAsync(
     int pageNumber,

@@ -14,6 +14,13 @@ public class EmployeeConfiguration
 
         builder.HasKey(e => e.Id);
 
+        builder.Property(e => e.EmployeeId)
+            .IsRequired()
+            .HasMaxLength(32);
+
+        builder.HasIndex(e => e.EmployeeId)
+            .IsUnique();
+
         builder.Property(e => e.FullName)
             .IsRequired()
             .HasMaxLength(200);

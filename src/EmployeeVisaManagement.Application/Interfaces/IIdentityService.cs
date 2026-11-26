@@ -19,4 +19,9 @@ public interface IIdentityService
     string email,
     string password);
     Task<UserDto?> GetUserByIdAsync(string userId);
+    Task<List<UserDto>> GetAllUsersAsync();
+    Task<(UserDto? User, List<string> Errors)> SetUserRoleAsync(
+        string actorUserId,
+        string targetUserId,
+        string role);
 }

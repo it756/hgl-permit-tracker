@@ -8,4 +8,5 @@ public sealed class ApplicationUser : IdentityUser
     public string Initials { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
     public DateTime? LastUpdatedAt { get; set; }
+    public bool IsPrimaryAdminHr { get; set; }
 }

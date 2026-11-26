@@ -5,8 +5,10 @@ using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.Update
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.GetSingleEmployee;
 using static EmployeeVisaManagement.Shared.Responses.ApiResponse<EmployeeVisaManagement.Application.DTOs.EmployeeDto>;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.GetAllEmployees;
+using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.ExportEmployees;
 using System.Security.Claims;
 using EmployeeVisaManagement.Application.DTOs;
+using EmployeeVisaManagement.Application.Interfaces;
 using EmployeeVisaManagement.Shared.Responses;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -16,9 +18,26 @@ namespace EmployeeVisaManagement.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/[controller]")]
-[Authorize]
-public class EmployeesController(IMediator mediator) : ControllerBase
+[Authorize(Roles = "Admin HR,HR")]
+public class EmployeesController(
+    IMediator mediator,
+    IEmployeeExcelExporter excelExporter) : ControllerBase
 {
+    [HttpGet("export")]
+    public async Task<IActionResult> ExportEmployees(CancellationToken cancellationToken)
+    {
+        var result = await mediator.Send(new ExportEmployeesQuery(), cancellationToken);
+        if (!result.IsSuccess)
+            return BadRequest(ApiResponse<object>.Failure("Employee export failed.", result.Errors));
+
+        var file = excelExporter.CreateWorkbook(result.Value!);
+        var filename = $"Employees_{DateTime.UtcNow:yyyyMMdd}.xlsx";
+        return File(
+            file,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            filename);
+    }
+
     [HttpPost]
     public async Task<IActionResult> CreateEmployee(
         [FromBody] EmployeeRequest request,
