@@ -1,10 +1,12 @@
 
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.CreateEmployee;
+using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.ArchiveEmployee;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.UpdateEmployeeRecord;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.UpdateRenewalDecision;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.GetSingleEmployee;
 using static EmployeeVisaManagement.Shared.Responses.ApiResponse<EmployeeVisaManagement.Application.DTOs.EmployeeDto>;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.GetAllEmployees;
+using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.GetEmployeeDashboardSummary;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.ExportEmployees;
 using System.Security.Claims;
 using EmployeeVisaManagement.Application.DTOs;
@@ -171,6 +173,28 @@ public class EmployeesController(
                 "Employees retrieved successfully"));
     }
 
+    /// <summary>Returns employee and permit counts for the dashboard.</summary>
+    [HttpGet("dashboard-summary")]
+    [ProducesResponseType(typeof(ApiResponse<EmployeeDashboardSummaryDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<EmployeeDashboardSummaryDto>), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GetDashboardSummary(CancellationToken cancellationToken)
+    {
+        var result = await mediator.Send(
+            new GetEmployeeDashboardSummaryQuery(),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+            return BadRequest(
+                ApiResponse<EmployeeDashboardSummaryDto>.Failure(
+                    "Unable to retrieve employee summary",
+                    result.Errors));
+
+        return Ok(
+            ApiResponse<EmployeeDashboardSummaryDto>.Success(
+                result.Value!,
+                "Employee summary retrieved successfully"));
+    }
+
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> GetEmployeeById(
         Guid id,
@@ -187,5 +211,34 @@ public class EmployeesController(
             ApiResponse<EmployeeDto>.Success(
                 result.Value!,
                 "Employee retrieved successfully"));
+    }
+
+    [HttpDelete("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ArchiveEmployee(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId))
+            return Unauthorized(ApiResponse<object>.Failure("User not authenticated", null));
+
+        var result = await mediator.Send(
+            new ArchiveEmployeeCommand(id, userId),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            if (result.Errors.Contains("Employee Not Found"))
+                return NotFound(ApiResponse<object>.Failure("Employee Not Found", result.Errors));
+
+            return BadRequest(
+                ApiResponse<object>.Failure("Employee archive failed", result.Errors));
+        }
+
+        return NoContent();
     }
 }

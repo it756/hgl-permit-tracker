@@ -52,6 +52,43 @@ public sealed class ReviewEmployeeSheetProposalHandler(
 
         if (proposal.Type == EmployeeSheetProposalType.MissingEmployee)
         {
+            if (!proposal.EmployeeRecordId.HasValue)
+                return Result<EmployeeSheetProposalDto>.Fail("The missing employee proposal has no linked employee record.");
+
+            var missingEmployee = await employees.GetByIdAsync(proposal.EmployeeRecordId.Value, cancellationToken);
+            if (missingEmployee is null)
+                return Result<EmployeeSheetProposalDto>.Fail("The employee record no longer exists or is already archived.");
+
+            var archivedAt = DateTimeOffset.UtcNow;
+            var databaseValues = EmployeeSheetProposalSnapshot.DatabaseValues(missingEmployee);
+            missingEmployee.Archive(request.ReviewedByUserId, archivedAt);
+            await proposals.AddAuditLogAsync(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                EntityType = "Employee",
+                EntityId = missingEmployee.EmployeeId,
+                Action = "Archived",
+                PerformedByUserId = request.ReviewedByUserId,
+                PerformedAt = archivedAt,
+                Changes = JsonSerializer.Serialize(new
+                {
+                    before = JsonSerializer.Deserialize<JsonElement>(databaseValues),
+                    after = new
+                    {
+                        missingEmployee.EmployeeId,
+                        missingEmployee.FullName,
+                        missingEmployee.Sex,
+                        missingEmployee.PermitType,
+                        missingEmployee.PermitExpiryDate,
+                        missingEmployee.Subsidiary,
+                        missingEmployee.Qualifications,
+                        missingEmployee.RenewalDecision,
+                        missingEmployee.ArchivedAt,
+                        missingEmployee.ArchivedByUserId
+                    }
+                })
+            }, cancellationToken);
+
             proposal.Status = EmployeeSheetProposalStatus.Approved;
             proposal.ReviewedByUserId = request.ReviewedByUserId;
             proposal.ReviewedAt = DateTimeOffset.UtcNow;

@@ -2,6 +2,8 @@ namespace EmployeeVisaManagement.Application.Interfaces;
 
 public interface ITokenService
 {
+    int AccessTokenLifetimeSeconds { get; }
+
     string GenerateAccessToken(
         string userId,
         string name,

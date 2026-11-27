@@ -1,4 +1,5 @@
 using EmployeeVisaManagement.Domain.Entities;
+using EmployeeVisaManagement.Application.DTOs;
 
 namespace EmployeeVisaManagement.Application.Interfaces;
 
@@ -34,4 +35,8 @@ public interface IEmployeeRepository
     int pageSize,
     string? searchTerm,
     CancellationToken cancellationToken);
+
+    Task<EmployeeDashboardSummaryDto> GetDashboardSummaryAsync(
+        DateOnly today,
+        CancellationToken cancellationToken);
 }

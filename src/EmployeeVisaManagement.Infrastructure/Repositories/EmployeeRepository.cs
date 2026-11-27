@@ -1,4 +1,5 @@
 using EmployeeVisaManagement.Application.Interfaces;
+using EmployeeVisaManagement.Application.DTOs;
 using EmployeeVisaManagement.Domain.Entities;
 using EmployeeVisaManagement.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
@@ -104,5 +105,30 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
             .ToListAsync(cancellationToken);
 
         return (employees, totalCount);
+    }
+
+    public async Task<EmployeeDashboardSummaryDto> GetDashboardSummaryAsync(
+        DateOnly today,
+        CancellationToken cancellationToken)
+    {
+        var expiryIn60Days = today.AddDays(60);
+        var expiryIn30Days = today.AddDays(30);
+        var expiryIn14Days = today.AddDays(14);
+
+        return await context.Employees
+            .GroupBy(_ => 1)
+            .Select(group => new EmployeeDashboardSummaryDto(
+                group.Count(),
+                group.Count(employee =>
+                    employee.PermitExpiryDate.HasValue &&
+                    employee.PermitExpiryDate.Value >= today),
+                group.Count(employee => employee.PermitExpiryDate == expiryIn60Days),
+                group.Count(employee => employee.PermitExpiryDate == expiryIn30Days),
+                group.Count(employee => employee.PermitExpiryDate == expiryIn14Days),
+                group.Count(employee =>
+                    employee.PermitExpiryDate.HasValue &&
+                    employee.PermitExpiryDate.Value < today)))
+            .SingleOrDefaultAsync(cancellationToken)
+            ?? new EmployeeDashboardSummaryDto(0, 0, 0, 0, 0, 0);
     }
 }

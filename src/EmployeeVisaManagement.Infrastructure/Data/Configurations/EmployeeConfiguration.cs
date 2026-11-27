@@ -65,6 +65,12 @@ public class EmployeeConfiguration
         builder.Property(e => e.UpdatedAt)
             .HasColumnType("timestamp with time zone");
 
+        builder.Property(e => e.ArchivedByUserId)
+            .HasMaxLength(450);
+
+        builder.Property(e => e.ArchivedAt)
+            .HasColumnType("timestamp with time zone");
+
         // User who created the employee
         builder.HasOne<ApplicationUser>()
             .WithMany()
@@ -75,6 +81,11 @@ public class EmployeeConfiguration
         builder.HasOne<ApplicationUser>()
             .WithMany()
             .HasForeignKey(e => e.UpdatedByUserId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne<ApplicationUser>()
+            .WithMany()
+            .HasForeignKey(e => e.ArchivedByUserId)
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

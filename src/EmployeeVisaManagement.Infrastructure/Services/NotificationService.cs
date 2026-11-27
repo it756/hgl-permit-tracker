@@ -37,7 +37,7 @@ public sealed class NotificationService(
             Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
     }
 
-    public async Task ProcessVisaExpiryRemindersAsync(DateOnly today, CancellationToken cancellationToken)
+    public async Task<VisaExpiryReminderScanResult> ProcessVisaExpiryRemindersAsync(DateOnly today, CancellationToken cancellationToken)
     {
         var startedAt = Stopwatch.GetTimestamp();
         var createdCount = 0;
@@ -57,6 +57,7 @@ public sealed class NotificationService(
             })
             .Where(item => ReminderDays.Contains(item.DaysRemaining))
             .GroupBy(item => item.DaysRemaining);
+        var matchedEmployeeCount = reminders.Sum(group => group.Count());
 
         foreach (var reminderGroup in reminders)
         {
@@ -116,6 +117,8 @@ public sealed class NotificationService(
             "{EventName} completed for {ProcessingDateUtc} in {DurationMs:0.000} ms with {CreatedCount} notifications, {EmailAttemptCount} email attempts, {EmailSentCount} sent, and {EmailFailureCount} failed",
             "Notification.VisaExpiry.Processed", today, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds,
             createdCount, emailAttemptCount, emailSentCount, emailFailureCount);
+        return new VisaExpiryReminderScanResult(today, matchedEmployeeCount, createdCount,
+            emailAttemptCount, emailSentCount, emailFailureCount);
     }
 
     public async Task<List<Notification>> GetForUserAsync(string userId, bool? isRead, int count, CancellationToken cancellationToken)

@@ -45,6 +45,16 @@ public sealed class NotificationsController(INotificationService notifications) 
         return Ok(ApiResponse<int>.Success(count, "Notifications marked as read."));
     }
 
+    [HttpPost("visa-expiry/scan-now")]
+    [Authorize(Roles = "Admin HR")]
+    public async Task<IActionResult> RunVisaExpiryScanNow(CancellationToken cancellationToken)
+    {
+        var result = await notifications.ProcessVisaExpiryRemindersAsync(
+            DateOnly.FromDateTime(DateTime.UtcNow), cancellationToken);
+        return Ok(ApiResponse<VisaExpiryReminderScanResult>.Success(
+            result, "Visa expiry reminder scan completed."));
+    }
+
     private async Task<IActionResult> SetReadState(Guid id, bool isRead, CancellationToken cancellationToken)
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);

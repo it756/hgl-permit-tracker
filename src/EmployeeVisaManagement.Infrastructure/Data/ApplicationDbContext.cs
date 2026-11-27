@@ -35,6 +35,8 @@ public class ApplicationDbContext: IdentityDbContext<ApplicationUser, IdentityRo
             .StartsAt(1)
             .IncrementsBy(1);
 
+        builder.Entity<Employee>().HasQueryFilter(employee => employee.ArchivedAt == null);
+
         builder.ApplyConfigurationsFromAssembly(
             typeof(ApplicationDbContext).Assembly);
     }

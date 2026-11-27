@@ -13,6 +13,7 @@
 
 .env
 .env.*
+!.env.example
 
 # Logs
 *.log
@@ -22,5 +23,16 @@
 Thumbs.db
 
 # Application configuration containing secrets
-src/EmployeeVisaManagement.Api/appsettings.json
-src/EmployeeVisaManagement.Api/appsettings.Development.json
+src/EmployeeVisaManagement.Api/appsettings*.json
+!src/EmployeeVisaManagement.Api/appsettings*.example.json
+
+# Google service-account credentials and private keys
+**/*service-account*.json
+**/*serviceaccount*.json
+**/*credentials*.json
+**/secrets/
+
+# Private certificates and keys
+*.pem
+*.key
+*.p12

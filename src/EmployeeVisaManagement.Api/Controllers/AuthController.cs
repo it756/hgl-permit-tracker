@@ -11,12 +11,13 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Security.Claims;
+using Microsoft.AspNetCore.Hosting;
 
 namespace EmployeeVisaManagement.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/[controller]")]
-public class AuthController(IMediator mediator) : ControllerBase
+public class AuthController(IMediator mediator, IWebHostEnvironment environment) : ControllerBase
 {
     private const string RefreshTokenCookiePath = "/api/v1/Auth";
 
@@ -113,13 +114,7 @@ public class AuthController(IMediator mediator) : ControllerBase
             await mediator.Send(command, cancellationToken);
         }
 
-        Response.Cookies.Delete("refreshToken", new CookieOptions
-        {
-            HttpOnly = true,
-            Secure = true,
-            SameSite = SameSiteMode.None,
-            Path = RefreshTokenCookiePath
-        });
+        Response.Cookies.Delete("refreshToken", CreateRefreshTokenCookieOptions());
 
         return Ok(
             ApiResponse<bool>.Success(
@@ -149,14 +144,21 @@ public class AuthController(IMediator mediator) : ControllerBase
 
     private void SetRefreshTokenCookie(string refreshToken)
     {
-        Response.Cookies.Append("refreshToken", refreshToken, new CookieOptions
+        var options = CreateRefreshTokenCookieOptions();
+        options.Expires = DateTimeOffset.UtcNow.AddDays(7);
+        Response.Cookies.Append("refreshToken", refreshToken, options);
+    }
+
+    private CookieOptions CreateRefreshTokenCookieOptions()
+    {
+        var isDevelopment = environment.IsDevelopment();
+        return new CookieOptions
         {
             HttpOnly = true,
-            Secure = true,
-            SameSite = SameSiteMode.None,
-            Expires = DateTimeOffset.UtcNow.AddDays(7),
+            Secure = !isDevelopment || Request.IsHttps,
+            SameSite = isDevelopment ? SameSiteMode.Lax : SameSiteMode.None,
             Path = RefreshTokenCookiePath
-        });
+        };
     }
 
     private static LoginDto ToLoginDto(AuthResult r) => new ()

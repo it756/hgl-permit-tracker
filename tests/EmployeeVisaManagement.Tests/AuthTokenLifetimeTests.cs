@@ -1,0 +1,130 @@
+using EmployeeVisaManagement.Application.DTOs;
+using EmployeeVisaManagement.Application.Features.Auth.Commands.AuthRefreshToken;
+using EmployeeVisaManagement.Application.Features.Auth.Commands.LoginUser;
+using EmployeeVisaManagement.Application.Interfaces;
+using EmployeeVisaManagement.Domain.Entities;
+
+namespace EmployeeVisaManagement.Tests;
+
+public sealed class AuthTokenLifetimeTests
+{
+    [Fact]
+    public async Task Login_reports_the_configured_access_token_lifetime_in_seconds()
+    {
+        var user = CreateUser();
+        var identity = new TestIdentityService(user);
+        var tokens = new TestTokenService(accessTokenLifetimeSeconds: 900);
+        var context = new TestContextRepository();
+        var handler = new LoginUserCommandHandler(identity, tokens, context);
+
+        var result = await handler.Handle(
+            new LoginUserCommand(user.Email, "password"),
+            CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(900, result.Value!.ExpiresIn);
+    }
+
+    [Fact]
+    public async Task Refresh_reports_the_configured_access_token_lifetime_in_seconds()
+    {
+        var user = CreateUser();
+        var refreshToken = new RefreshToken
+        {
+            UserId = user.Id,
+            TokenHash = "hash:active-refresh-token",
+            CreatedAt = DateTimeOffset.UtcNow,
+            ExpiresAt = DateTimeOffset.UtcNow.AddDays(1)
+        };
+        var identity = new TestIdentityService(user);
+        var tokens = new TestTokenService(accessTokenLifetimeSeconds: 900);
+        var context = new TestContextRepository(refreshToken);
+        var handler = new RefreshTokenCommandHandler(context, identity, tokens);
+
+        var result = await handler.Handle(
+            new RefreshTokenCommand("active-refresh-token"),
+            CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(900, result.Value!.ExpiresIn);
+    }
+
+    private static UserDto CreateUser() => new()
+    {
+        Id = "user-id",
+        FullName = "Sample User",
+        Email = "sample@example.test",
+        SecurityStamp = "security-stamp"
+    };
+
+    private sealed class TestTokenService(int accessTokenLifetimeSeconds) : ITokenService
+    {
+        public int AccessTokenLifetimeSeconds => accessTokenLifetimeSeconds;
+
+        public string GenerateAccessToken(
+            string userId,
+            string name,
+            string email,
+            IEnumerable<string> roles,
+            string securityStamp) =>
+            "access-token";
+
+        public string GenerateRefreshToken() => "new-refresh-token";
+
+        public string HashRefreshToken(string refreshToken) => $"hash:{refreshToken}";
+    }
+
+    private sealed class TestIdentityService(UserDto user) : IIdentityService
+    {
+        public Task<UserDto?> AuthenticateAsync(string email, string password) =>
+            Task.FromResult<UserDto?>(user);
+
+        public Task<UserDto?> GetUserByIdAsync(string userId) =>
+            Task.FromResult<UserDto?>(user);
+
+        public Task<bool> EmailExistsAsync(string email) => throw new NotSupportedException();
+
+        public Task<bool> CheckPasswordAsync(string userId, string password) =>
+            throw new NotSupportedException();
+
+        public Task<(UserDto? User, List<string> Errors)> CreateUserAsync(
+            string fullName,
+            string email,
+            string password,
+            string initials) =>
+            throw new NotSupportedException();
+
+        public Task<List<UserDto>> GetAllUsersAsync() => throw new NotSupportedException();
+
+        public Task<(UserDto? User, List<string> Errors)> SetUserRoleAsync(
+            string actorUserId,
+            string targetUserId,
+            string role) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class TestContextRepository(RefreshToken? refreshToken = null) : IContextRepository
+    {
+        public Task<RefreshToken> AddAsync(
+            RefreshToken token,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(token);
+
+        public Task<RefreshToken?> GetRefreshTokenByHashAsync(
+            string tokenHash,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(refreshToken?.TokenHash == tokenHash ? refreshToken : null);
+
+        public Task<bool> RotateRefreshTokenAsync(
+            RefreshToken currentToken,
+            RefreshToken newToken,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(true);
+
+        public Task<bool> SaveChangesAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(true);
+
+        public Task UpdateAsync(RefreshToken token, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+    }
+}

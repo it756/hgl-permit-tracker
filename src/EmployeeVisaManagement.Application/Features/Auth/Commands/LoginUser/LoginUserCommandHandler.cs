@@ -68,7 +68,7 @@ public class LoginUserCommandHandler(
         {
             AccessToken = accessToken,
             RefreshToken = refreshToken,
-            ExpiresIn = 3600,
+            ExpiresIn = tokenService.AccessTokenLifetimeSeconds,
             User = user
         });
     }

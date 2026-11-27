@@ -30,4 +30,22 @@ public class Employee
     public string? UpdatedByUserId { get; set; }
 
     public DateTimeOffset? UpdatedAt { get; set; }
+
+    public string? ArchivedByUserId { get; private set; }
+
+    public DateTimeOffset? ArchivedAt { get; private set; }
+
+    public void Archive(string userId, DateTimeOffset archivedAt)
+    {
+        if (string.IsNullOrWhiteSpace(userId))
+            throw new ArgumentException("An archiving user is required.", nameof(userId));
+
+        if (ArchivedAt.HasValue)
+            return;
+
+        ArchivedByUserId = userId;
+        ArchivedAt = archivedAt;
+        UpdatedByUserId = userId;
+        UpdatedAt = archivedAt;
+    }
 }

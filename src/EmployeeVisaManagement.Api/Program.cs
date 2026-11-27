@@ -74,6 +74,8 @@ builder.Services.AddMediatR(configuration =>
         Assembly.Load("EmployeeVisaManagement.Application"));
 });
 builder.Services.AddTransient(typeof(IPipelineBehavior<,>), typeof(OperationLoggingBehavior<,>));
+builder.Services.AddScoped<
+    EmployeeVisaManagement.Application.Features.EmployeeSheetSync.Queries.PreviewEmployeeSheetSync.PreviewEmployeeSheetSyncHandler>();
 
 //register identity
 builder.Services.AddIdentityServices();
@@ -205,12 +207,22 @@ builder.Services.AddRateLimiter(options =>
 });
 
 builder.Services.AddAuthorization();
+builder.Services.AddCors(options => options.AddPolicy("Frontend", policy =>
+{
+    var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+    if (allowedOrigins.Length == 0 && builder.Environment.IsDevelopment())
+        allowedOrigins = ["http://localhost:5173"];
+
+    if (allowedOrigins.Length > 0)
+        policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
+}));
 
 //dependency injection
 builder.Services.AddScoped<IIdentityService, IdentityService>();
 builder.Services.AddScoped<ITokenService, TokenService>();
 builder.Services.AddScoped<IContextRepository, ContextRepository>();
 builder.Services.AddScoped<IEmployeeRepository, EmployeeRepository>();
+builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
 builder.Services.AddScoped<IEmployeeSheetProposalRepository, EmployeeSheetProposalRepository>();
 builder.Services.AddScoped<IEmployeeSheetSyncRunRepository, EmployeeSheetSyncRunRepository>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
@@ -227,7 +239,18 @@ builder.Services.Configure<NotificationEmailOptions>(
 builder.Services.AddHostedService<VisaExpiryNotificationBackgroundService>();
 
 
-var app = builder.Build();
+    // var app = builder.Build();
+WebApplication app;
+
+try
+{
+    app = builder.Build();
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine(ex.ToString());
+    throw;
+}
 
 await IdentityRoleSeeder.SeedAsync(app.Services, builder.Configuration);
 
@@ -307,6 +330,7 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 app.UseRouting();
+app.UseCors("Frontend");
 app.UseAuthentication();
 app.UseMiddleware<RequestLogContextMiddleware>();
 app.UseRateLimiter();

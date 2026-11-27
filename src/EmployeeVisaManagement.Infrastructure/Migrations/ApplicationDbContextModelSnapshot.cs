@@ -72,6 +72,13 @@ namespace EmployeeVisaManagement.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ArchivedByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -119,6 +126,8 @@ namespace EmployeeVisaManagement.Infrastructure.Migrations
                         .HasColumnType("character varying(450)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ArchivedByUserId");
 
                     b.HasIndex("CreatedByUserId");
 
@@ -625,6 +634,11 @@ namespace EmployeeVisaManagement.Infrastructure.Migrations
 
             modelBuilder.Entity("EmployeeVisaManagement.Domain.Entities.Employee", b =>
                 {
+                    b.HasOne("EmployeeVisaManagement.Infrastructure.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("ArchivedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("EmployeeVisaManagement.Infrastructure.Data.ApplicationUser", null)
                         .WithMany()
                         .HasForeignKey("CreatedByUserId")

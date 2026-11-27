@@ -3,6 +3,7 @@ using System.Text;
 using EmployeeVisaManagement.Application.Interfaces;
 using Microsoft.Extensions.Configuration;
 using System.IdentityModel.Tokens.Jwt;
+using System.Globalization;
 using Microsoft.IdentityModel.Tokens;
 using System.Security.Cryptography;
 
@@ -15,7 +16,23 @@ public class TokenService : ITokenService
     public TokenService(IConfiguration config)
     {
         _config = config;
+
+        if (!int.TryParse(
+                _config["Jwt:ExpiryMinutes"],
+                NumberStyles.Integer,
+                CultureInfo.InvariantCulture,
+                out var expiryMinutes) ||
+            expiryMinutes <= 0 ||
+            expiryMinutes > int.MaxValue / 60)
+        {
+            throw new InvalidOperationException(
+                "Configuration value 'Jwt:ExpiryMinutes' must be a positive number of minutes that can be represented as seconds.");
+        }
+
+        AccessTokenLifetimeSeconds = checked(expiryMinutes * 60);
     }
+
+    public int AccessTokenLifetimeSeconds { get; }
 
     public string GenerateAccessToken(
         string userId,
@@ -28,7 +45,6 @@ public class TokenService : ITokenService
         var secret = _config["Jwt:Secret"];
         var issuer = _config["Jwt:Issuer"];
         var Audience = _config["Jwt:Audience"];
-        var expiryMinutes = int.Parse(_config["Jwt:ExpiryMinutes"]!);
 
         var claims = new List<Claim>
         {
@@ -53,7 +69,7 @@ public class TokenService : ITokenService
             issuer: issuer,
             audience: Audience,
             claims: claims,
-            expires: DateTime.UtcNow.AddMinutes(expiryMinutes),
+            expires: DateTime.UtcNow.AddSeconds(AccessTokenLifetimeSeconds),
             signingCredentials: credentials);
 
         return new JwtSecurityTokenHandler().WriteToken(token);

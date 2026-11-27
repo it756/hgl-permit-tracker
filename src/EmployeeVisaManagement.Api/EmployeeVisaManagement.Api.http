@@ -4,3 +4,19 @@ GET {{EmployeeVisaManagement.Api_HostAddress}}/weatherforecast/
 Accept: application/json
 
 ###
+
+@employeeId = 00000000-0000-0000-0000-000000000001
+@accessToken = replace-with-access-token
+
+### Get dashboard summary counts
+GET {{EmployeeVisaManagement.Api_HostAddress}}/api/v1/employees/dashboard-summary
+Authorization: Bearer {{accessToken}}
+Accept: application/json
+
+### Archive an employee (data is retained and hidden from normal employee queries)
+DELETE {{EmployeeVisaManagement.Api_HostAddress}}/api/v1/employees/{{employeeId}}
+Authorization: Bearer {{accessToken}}
+
+### A missing or already archived employee returns 404
+DELETE {{EmployeeVisaManagement.Api_HostAddress}}/api/v1/employees/00000000-0000-0000-0000-000000000099
+Authorization: Bearer {{accessToken}}
