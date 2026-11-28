@@ -12,20 +12,29 @@ public sealed class GoogleSheetsGateway : IGoogleSheetsGateway
     private readonly SheetsService _service;
     private readonly GoogleSheetsOptions _options;
 
-    public GoogleSheetsGateway(IOptions<GoogleSheetsOptions> options)
-    {
-        _options = options.Value;
-        if (string.IsNullOrWhiteSpace(_options.SpreadsheetId))
-            throw new InvalidOperationException("GoogleSheets:SpreadsheetId is not configured.");
+public GoogleSheetsGateway(IOptions<GoogleSheetsOptions> options)
+{
+    _options = options.Value;
 
-        var credential = GoogleCredential.GetApplicationDefault()
-            .CreateScoped(SheetsService.Scope.Spreadsheets);
-        _service = new SheetsService(new BaseClientService.Initializer
-        {
-            HttpClientInitializer = credential,
-            ApplicationName = "Employee Visa Management"
-        });
-    }
+    if (string.IsNullOrWhiteSpace(_options.SpreadsheetId))
+        throw new InvalidOperationException("GoogleSheets:SpreadsheetId is not configured.");
+
+    var serviceAccountJson = Environment.GetEnvironmentVariable("GOOGLE_SERVICE_ACCOUNT_JSON");
+
+    if (string.IsNullOrWhiteSpace(serviceAccountJson))
+        throw new InvalidOperationException("Google service account credentials are not configured.");
+
+    var credential = CredentialFactory
+    .FromJson<ServiceAccountCredential>(serviceAccountJson)
+    .ToGoogleCredential()
+    .CreateScoped(SheetsService.Scope.Spreadsheets);
+
+    _service = new SheetsService(new BaseClientService.Initializer
+    {
+        HttpClientInitializer = credential,
+        ApplicationName = "Employee Visa Management"
+    });
+}
 
     public async Task<IReadOnlyList<GoogleSheetRow>> ReadRowsAsync(CancellationToken cancellationToken)
     {
