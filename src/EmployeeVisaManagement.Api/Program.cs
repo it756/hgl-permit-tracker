@@ -252,6 +252,16 @@ catch (Exception ex)
     throw;
 }
 
+// Apply pending database migrations before seeding Identity roles
+using (var scope = app.Services.CreateScope())
+{
+    var dbContext = scope.ServiceProvider
+        .GetRequiredService<ApplicationDbContext>();
+
+    await dbContext.Database.MigrateAsync();
+}
+
+// Seed Identity roles after the database schema exists
 await IdentityRoleSeeder.SeedAsync(app.Services, builder.Configuration);
 
 app.UseForwardedHeaders();
