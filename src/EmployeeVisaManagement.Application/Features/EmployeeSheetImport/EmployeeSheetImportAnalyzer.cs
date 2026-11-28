@@ -58,10 +58,12 @@ internal static class EmployeeSheetImportAnalyzer
             }
             else if (parsed.EmployeeId is not null)
             {
-                var existing = employees.FirstOrDefault(employee => employee.EmployeeId == parsed.EmployeeId);
-                dto.Status = existing is null ? EmployeeSheetRowStatus.EmployeeIdNotFound : EmployeeSheetRowStatus.AlreadyImported;
-                if (existing is null)
-                    dto.Errors.Add("EmployeeID does not match an employee in this system.");
+                var existing = employees.FirstOrDefault(
+                    employee => employee.EmployeeId == parsed.EmployeeId);
+
+                dto.Status = existing is null
+                    ? EmployeeSheetRowStatus.ReadyToCreate
+                    : EmployeeSheetRowStatus.AlreadyImported;
             }
             else
             {

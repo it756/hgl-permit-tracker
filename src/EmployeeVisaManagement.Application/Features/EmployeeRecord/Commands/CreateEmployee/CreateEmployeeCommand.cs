@@ -13,5 +13,6 @@ public record CreateEmployeeCommand(
     Subsidiary Subsidiary,
     string? Qualifications,
     RenewalDecision? RenewalDecision,
-    string CreatedByUserId
+    string CreatedByUserId,
+    string? EmployeeId = null
 ) : IRequest<Result<EmployeeDto>>;

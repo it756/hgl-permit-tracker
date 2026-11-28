@@ -35,13 +35,23 @@ public class CreateEmployeeCommandHandler(
         if (errors.Count > 0)
             return Result<EmployeeDto>.Fail(errors);
 
-        var employeeIdNumber = await employeeRepository.GetNextEmployeeIdNumberAsync(
-            cancellationToken);
+        var employeeId = request.EmployeeId;
 
+        if (string.IsNullOrWhiteSpace(employeeId))
+        {
+            var employeeIdNumber = await employeeRepository.GetNextEmployeeIdNumberAsync(
+                cancellationToken);
+
+            employeeId = $"HGL{employeeIdNumber}";
+        }
+        else
+        {
+            employeeId = employeeId.Trim();
+        }
         var employee = new Employee
         {
             Id = Guid.NewGuid(),
-            EmployeeId = $"HGL{employeeIdNumber}",
+            EmployeeId = employeeId,
             FullName = request.FullName.Trim(),
             Sex = request.Sex,
             PermitType = request.PermitType,

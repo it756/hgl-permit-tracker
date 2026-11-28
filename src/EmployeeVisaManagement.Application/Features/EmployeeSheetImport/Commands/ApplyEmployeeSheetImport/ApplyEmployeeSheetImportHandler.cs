@@ -72,14 +72,15 @@ public sealed class ApplyEmployeeSheetImportHandler(
 
             var parsed = parsedByRow.Rows[rowNumber];
             var created = await sender.Send(new CreateEmployeeCommand(
-                parsed.FullName,
-                parsed.Sex!.Value,
-                parsed.PermitType!.Value,
-                parsed.PermitExpiryDate,
-                parsed.Subsidiary!.Value,
-                parsed.Qualifications,
-                parsed.RenewalDecision,
-                request.CreatedByUserId), cancellationToken);
+            parsed.FullName,
+            parsed.Sex!.Value,
+            parsed.PermitType!.Value,
+            parsed.PermitExpiryDate,
+            parsed.Subsidiary!.Value,
+            parsed.Qualifications,
+            parsed.RenewalDecision,
+            request.CreatedByUserId,
+            parsed.EmployeeId), cancellationToken);
             if (!created.IsSuccess || created.Value is null)
             {
                 result.FailedCount++;
