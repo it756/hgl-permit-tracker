@@ -78,128 +78,128 @@ public class ContextRepository : IContextRepository
     public async Task<RefreshToken> AddAsync(
     RefreshToken refreshToken,
     CancellationToken cancellationToken)
-{
-    var totalTimer = Stopwatch.StartNew();
-    var stageTimer = Stopwatch.StartNew();
+    {
+        var totalTimer = Stopwatch.StartNew();
+        var stageTimer = Stopwatch.StartNew();
 
-    await using var transaction =
-        await _context.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction =
+            await _context.Database.BeginTransactionAsync(cancellationToken);
 
-    _logger.LogInformation(
-        "RefreshToken.Persistence.StageCompleted {Stage} {DurationMs}",
-        "BeginTransaction",
-        stageTimer.Elapsed.TotalMilliseconds);
+        _logger.LogInformation(
+            "RefreshToken.Persistence.StageCompleted {Stage} {DurationMs}",
+            "BeginTransaction",
+            stageTimer.Elapsed.TotalMilliseconds);
 
-    // Serialize logins for the same user.
-    stageTimer.Restart();
+        // Serialize logins for the same user.
+        stageTimer.Restart();
 
-    await _context.Database
-        .SqlQuery<string>($"""
-            SELECT "Id" AS "Value"
-            FROM identity."AspNetUsers"
-            WHERE "Id" = {refreshToken.UserId}
-            FOR UPDATE
-            """)
-        .SingleAsync(cancellationToken);
+        await _context.Database
+            .SqlQuery<string>($"""
+                SELECT "Id" AS "Value"
+                FROM identity."AspNetUsers"
+                WHERE "Id" = {refreshToken.UserId}
+                FOR UPDATE
+                """)
+            .SingleAsync(cancellationToken);
 
-    _logger.LogInformation(
-        "RefreshToken.Persistence.StageCompleted {Stage} {DurationMs}",
-        "AcquireUserLock",
-        stageTimer.Elapsed.TotalMilliseconds);
+        _logger.LogInformation(
+            "RefreshToken.Persistence.StageCompleted {Stage} {DurationMs}",
+            "AcquireUserLock",
+            stageTimer.Elapsed.TotalMilliseconds);
 
-    var now = DateTimeOffset.UtcNow;
+        var now = DateTimeOffset.UtcNow;
 
-    stageTimer.Restart();
+        stageTimer.Restart();
 
-    await _context.RefreshToken
-        .Where(x => x.UserId == refreshToken.UserId && x.RevokedAt == null)
-        .ExecuteUpdateAsync(
-            setters => setters
-                .SetProperty(x => x.RevokedAt, now)
-                .SetProperty(x => x.UpdatedAt, (DateTimeOffset?)now),
+        await _context.RefreshToken
+            .Where(x => x.UserId == refreshToken.UserId && x.RevokedAt == null)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(x => x.RevokedAt, now)
+                    .SetProperty(x => x.UpdatedAt, (DateTimeOffset?)now),
+                cancellationToken);
+
+        _logger.LogInformation(
+            "RefreshToken.Persistence.StageCompleted {Stage} {DurationMs}",
+            "RevokeExistingTokens",
+            stageTimer.Elapsed.TotalMilliseconds);
+
+        stageTimer.Restart();
+
+        var historyCutoff = now.AddDays(-30);
+
+        await _context.RefreshToken
+            .Where(x =>
+                x.RevokedAt < historyCutoff ||
+                x.ExpiresAt < historyCutoff)
+            .ExecuteDeleteAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "RefreshToken.Persistence.StageCompleted {Stage} {DurationMs}",
+            "CleanupTokenHistory",
+            stageTimer.Elapsed.TotalMilliseconds);
+
+        stageTimer.Restart();
+
+        await _context.RefreshToken.AddAsync(
+            refreshToken,
             cancellationToken);
 
-    _logger.LogInformation(
-        "RefreshToken.Persistence.StageCompleted {Stage} {DurationMs}",
-        "RevokeExistingTokens",
-        stageTimer.Elapsed.TotalMilliseconds);
+        await _context.SaveChangesAsync(cancellationToken);
 
-    stageTimer.Restart();
+        _logger.LogInformation(
+            "RefreshToken.Persistence.StageCompleted {Stage} {DurationMs}",
+            "InsertRefreshToken",
+            stageTimer.Elapsed.TotalMilliseconds);
 
-    var historyCutoff = now.AddDays(-30);
+        stageTimer.Restart();
 
-    await _context.RefreshToken
-        .Where(x =>
-            x.RevokedAt < historyCutoff ||
-            x.ExpiresAt < historyCutoff)
-        .ExecuteDeleteAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
-    _logger.LogInformation(
-        "RefreshToken.Persistence.StageCompleted {Stage} {DurationMs}",
-        "CleanupTokenHistory",
-        stageTimer.Elapsed.TotalMilliseconds);
+        _logger.LogInformation(
+            "RefreshToken.Persistence.StageCompleted {Stage} {DurationMs}",
+            "CommitTransaction",
+            stageTimer.Elapsed.TotalMilliseconds);
 
-    stageTimer.Restart();
+        _logger.LogInformation(
+            "RefreshToken.Persistence.Completed {UserId} {TotalDurationMs}",
+            refreshToken.UserId,
+            totalTimer.Elapsed.TotalMilliseconds);
 
-    await _context.RefreshToken.AddAsync(
-        refreshToken,
-        cancellationToken);
-
-    await _context.SaveChangesAsync(cancellationToken);
-
-    _logger.LogInformation(
-        "RefreshToken.Persistence.StageCompleted {Stage} {DurationMs}",
-        "InsertRefreshToken",
-        stageTimer.Elapsed.TotalMilliseconds);
-
-    stageTimer.Restart();
-
-    await transaction.CommitAsync(cancellationToken);
-
-    _logger.LogInformation(
-        "RefreshToken.Persistence.StageCompleted {Stage} {DurationMs}",
-        "CommitTransaction",
-        stageTimer.Elapsed.TotalMilliseconds);
-
-    _logger.LogInformation(
-        "RefreshToken.Persistence.Completed {UserId} {TotalDurationMs}",
-        refreshToken.UserId,
-        totalTimer.Elapsed.TotalMilliseconds);
-
-    return refreshToken;
-}
+        return refreshToken;
+    }
 
     public async Task<bool> RotateRefreshTokenAsync(
     RefreshToken currentToken,
     RefreshToken newToken,
     CancellationToken cancellationToken)
-{
-    await using var transaction =
-        await _context.Database.BeginTransactionAsync(cancellationToken);
+    {
+        await using var transaction =
+            await _context.Database.BeginTransactionAsync(cancellationToken);
 
-    var now = DateTimeOffset.UtcNow;
+        var now = DateTimeOffset.UtcNow;
 
-    var updatedRows = await _context.RefreshToken
-        .Where(x =>
-            x.Id == currentToken.Id &&
-            x.RevokedAt == null &&
-            x.ExpiresAt > now)
-        .ExecuteUpdateAsync(setters => setters
-            .SetProperty(x => x.RevokedAt, now)
-            .SetProperty(x => x.UpdatedAt, now),
-            cancellationToken);
+        var updatedRows = await _context.RefreshToken
+            .Where(x =>
+                x.Id == currentToken.Id &&
+                x.RevokedAt == null &&
+                x.ExpiresAt > now)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.RevokedAt, now)
+                .SetProperty(x => x.UpdatedAt, now),
+                cancellationToken);
 
-    if (updatedRows == 0)
-        return false;
+        if (updatedRows == 0)
+            return false;
 
-    await _context.RefreshToken.AddAsync(newToken, cancellationToken);
+        await _context.RefreshToken.AddAsync(newToken, cancellationToken);
 
-    await _context.SaveChangesAsync(cancellationToken);
+        await _context.SaveChangesAsync(cancellationToken);
 
-    await transaction.CommitAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
-    return true;
-}
+        return true;
+    }
 
 
     public async Task UpdateAsync(

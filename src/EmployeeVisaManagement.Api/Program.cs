@@ -40,7 +40,7 @@ builder.Services.AddSerilog((services, loggerConfiguration) => loggerConfigurati
     .MinimumLevel.Information()
     .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
     .MinimumLevel.Override("System", LogEventLevel.Warning)
-    .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", LogEventLevel.Information)
+    .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", LogEventLevel.Warning)
     .Enrich.FromLogContext()
     .Enrich.WithProperty("Application", "EmployeeVisaManagement.Api")
     .Enrich.WithProperty("Environment", builder.Environment.EnvironmentName)
