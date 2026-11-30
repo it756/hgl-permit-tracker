@@ -88,6 +88,9 @@ public class RefreshTokenCommandHandler(
 
         var stageTimer = Stopwatch.StartNew();
 
+        logger.LogWarning(
+        "DIAGNOSTIC: RefreshTokenCommandHandler entered");
+
         var tokenHash = tokenService.HashRefreshToken(request.RefreshToken);
 
         logger.LogInformation(
