@@ -169,15 +169,57 @@ public class ContextRepository : IContextRepository
         return refreshToken;
     }
 
-    public async Task<bool> RotateRefreshTokenAsync(
+    // public async Task<bool> RotateRefreshTokenAsync(
+    // RefreshToken currentToken,
+    // RefreshToken newToken,
+    // CancellationToken cancellationToken)
+    // {
+    //     await using var transaction =
+    //         await _context.Database.BeginTransactionAsync(cancellationToken);
+
+    //     var now = DateTimeOffset.UtcNow;
+
+    //     var updatedRows = await _context.RefreshToken
+    //         .Where(x =>
+    //             x.Id == currentToken.Id &&
+    //             x.RevokedAt == null &&
+    //             x.ExpiresAt > now)
+    //         .ExecuteUpdateAsync(setters => setters
+    //             .SetProperty(x => x.RevokedAt, now)
+    //             .SetProperty(x => x.UpdatedAt, now),
+    //             cancellationToken);
+
+    //     if (updatedRows == 0)
+    //         return false;
+
+    //     await _context.RefreshToken.AddAsync(newToken, cancellationToken);
+
+    //     await _context.SaveChangesAsync(cancellationToken);
+
+    //     await transaction.CommitAsync(cancellationToken);
+
+    //     return true;
+    // }
+
+public async Task<bool> RotateRefreshTokenAsync(
     RefreshToken currentToken,
     RefreshToken newToken,
     CancellationToken cancellationToken)
     {
+        var totalTimer = Stopwatch.StartNew();
+        var stageTimer = Stopwatch.StartNew();
+
         await using var transaction =
             await _context.Database.BeginTransactionAsync(cancellationToken);
 
+        _logger.LogInformation(
+            "RefreshToken.Rotation.StageCompleted {Stage} {DurationMs}",
+            "BeginTransaction",
+            stageTimer.Elapsed.TotalMilliseconds);
+
         var now = DateTimeOffset.UtcNow;
+
+        stageTimer.Restart();
 
         var updatedRows = await _context.RefreshToken
             .Where(x =>
@@ -189,17 +231,45 @@ public class ContextRepository : IContextRepository
                 .SetProperty(x => x.UpdatedAt, now),
                 cancellationToken);
 
+        _logger.LogInformation(
+            "RefreshToken.Rotation.StageCompleted {Stage} {DurationMs} {UpdatedRows}",
+            "RevokeCurrentToken",
+            stageTimer.Elapsed.TotalMilliseconds,
+            updatedRows);
+
         if (updatedRows == 0)
             return false;
 
-        await _context.RefreshToken.AddAsync(newToken, cancellationToken);
+        stageTimer.Restart();
+
+        await _context.RefreshToken.AddAsync(
+            newToken,
+            cancellationToken);
 
         await _context.SaveChangesAsync(cancellationToken);
 
+        _logger.LogInformation(
+            "RefreshToken.Rotation.StageCompleted {Stage} {DurationMs}",
+            "InsertReplacementToken",
+            stageTimer.Elapsed.TotalMilliseconds);
+
+        stageTimer.Restart();
+
         await transaction.CommitAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "RefreshToken.Rotation.StageCompleted {Stage} {DurationMs}",
+            "CommitTransaction",
+            stageTimer.Elapsed.TotalMilliseconds);
+
+        _logger.LogInformation(
+            "RefreshToken.Rotation.Completed {DurationMs} {Success}",
+            totalTimer.Elapsed.TotalMilliseconds,
+            true);
 
         return true;
     }
+
 
 
     public async Task UpdateAsync(

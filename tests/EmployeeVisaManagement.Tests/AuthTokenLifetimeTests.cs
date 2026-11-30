@@ -3,6 +3,7 @@ using EmployeeVisaManagement.Application.Features.Auth.Commands.AuthRefreshToken
 using EmployeeVisaManagement.Application.Features.Auth.Commands.LoginUser;
 using EmployeeVisaManagement.Application.Interfaces;
 using EmployeeVisaManagement.Domain.Entities;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace EmployeeVisaManagement.Tests;
 
@@ -39,7 +40,11 @@ public sealed class AuthTokenLifetimeTests
         var identity = new TestIdentityService(user);
         var tokens = new TestTokenService(accessTokenLifetimeSeconds: 900);
         var context = new TestContextRepository(refreshToken);
-        var handler = new RefreshTokenCommandHandler(context, identity, tokens);
+        var handler = new RefreshTokenCommandHandler(
+            context,
+            identity,
+            tokens,
+            NullLogger<RefreshTokenCommandHandler>.Instance);
 
         var result = await handler.Handle(
             new RefreshTokenCommand("active-refresh-token"),
