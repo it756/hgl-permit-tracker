@@ -5,13 +5,16 @@ using EmployeeVisaManagement.Infrastructure.Identity;
 using EmployeeVisaManagement.Shared;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 
 namespace EmployeeVisaManagement.Infrastructure.Identity.Services;
 
 public sealed class IdentityService(
     UserManager<ApplicationUser> userManager,
     SignInManager<ApplicationUser> signInManager,
-    ApplicationDbContext context) : IIdentityService
+    ApplicationDbContext context,
+    ILogger<IdentityService> logger) : IIdentityService
 {
     public async Task<bool> EmailExistsAsync(string email)
     {
@@ -69,21 +72,69 @@ public sealed class IdentityService(
 
     public async Task<UserDto?> AuthenticateAsync(string email,string password)
     {
+        var totalTimer = Stopwatch.StartNew();
+
+        var lookupTimer = Stopwatch.StartNew();
 
         var user = await userManager.FindByEmailAsync(email);
 
+        lookupTimer.Stop();
+
+        logger.LogInformation(
+            "Identity.Login.UserLookupCompleted: DurationMs={DurationMs}, UserFound={UserFound}",
+            lookupTimer.Elapsed.TotalMilliseconds,
+            user is not null);
+
         if (user is null)
             return null;
+
+        var passwordTimer = Stopwatch.StartNew();
 
         var result = await signInManager.CheckPasswordSignInAsync(
             user,
             password,
             lockoutOnFailure: true);
 
+        passwordTimer.Stop();
+
+        logger.LogInformation(
+            "Identity.Login.PasswordVerificationCompleted: DurationMs={DurationMs}, Succeeded={Succeeded}",
+            passwordTimer.Elapsed.TotalMilliseconds,
+            result.Succeeded);
+
         if (!result.Succeeded)
             return null;
 
-        return await ToUserDtoAsync(user);
+        var dtoTimer = Stopwatch.StartNew();
+
+        var userDto = await ToUserDtoAsync(user);
+
+        dtoTimer.Stop();
+        totalTimer.Stop();
+
+        logger.LogInformation(
+            "Identity.Login.AuthenticationCompleted: LookupMs={LookupMs}, PasswordMs={PasswordMs}, DtoMs={DtoMs}, TotalMs={TotalMs}",
+            lookupTimer.Elapsed.TotalMilliseconds,
+            passwordTimer.Elapsed.TotalMilliseconds,
+            dtoTimer.Elapsed.TotalMilliseconds,
+            totalTimer.Elapsed.TotalMilliseconds);
+
+        return userDto;
+
+        // var user = await userManager.FindByEmailAsync(email);
+
+        // if (user is null)
+        //     return null;
+
+        // var result = await signInManager.CheckPasswordSignInAsync(
+        //     user,
+        //     password,
+        //     lockoutOnFailure: true);
+
+        // if (!result.Succeeded)
+        //     return null;
+
+        // return await ToUserDtoAsync(user);
     }
 
 
