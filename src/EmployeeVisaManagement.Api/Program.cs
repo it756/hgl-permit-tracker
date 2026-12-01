@@ -40,7 +40,7 @@ builder.Services.AddSerilog((services, loggerConfiguration) => loggerConfigurati
     .MinimumLevel.Information()
     .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
     .MinimumLevel.Override("System", LogEventLevel.Warning)
-    .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", LogEventLevel.Information)
+    .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", LogEventLevel.Warning)
     .Enrich.FromLogContext()
     .Enrich.WithProperty("Application", "EmployeeVisaManagement.Api")
     .Enrich.WithProperty("Environment", builder.Environment.EnvironmentName)
@@ -339,15 +339,38 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseRouting();
 app.UseCors("Frontend");
 app.UseAuthentication();
 app.UseMiddleware<RequestLogContextMiddleware>();
 app.UseRateLimiter();
 app.UseAuthorization();
-
 app.MapControllers();
+app.MapFallback(async context =>
+{
+    if (context.Request.Path.StartsWithSegments("/api"))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
 
+    var fileProvider = context.RequestServices
+        .GetRequiredService<IWebHostEnvironment>()
+        .WebRootFileProvider;
+
+    var file = fileProvider.GetFileInfo("index.html");
+
+    if (!file.Exists)
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+
+    context.Response.ContentType = "text/html";
+    await context.Response.SendFileAsync(file);
+});
 Log.Information("{EventName} started in {Environment}", "Application.Host.Started", app.Environment.EnvironmentName);
 await app.RunAsync();
 Log.Information("{EventName} stopped cleanly", "Application.Host.Stopped");

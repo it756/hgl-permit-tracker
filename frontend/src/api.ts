@@ -1,6 +1,6 @@
 import type { ApiResponse, LoginResult } from './types'
 
-const apiBase = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5170/api/v1').replace(/\/$/, '')
+const apiBase = (import.meta.env.VITE_API_BASE_URL || 'api/v1').replace(/\/$/, '')
 let accessToken: string | null = null
 let refreshRequest: Promise<LoginResult | null> | null = null
 const inFlightGetRequests = new Map<string, Promise<unknown>>()
