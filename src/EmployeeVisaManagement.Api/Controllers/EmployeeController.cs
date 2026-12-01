@@ -1,6 +1,7 @@
 
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.CreateEmployee;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.ArchiveEmployee;
+using EmployeeVisaManagement.Application.Exceptions;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.UpdateEmployeeRecord;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.UpdateRenewalDecision;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.GetSingleEmployee;
@@ -64,7 +65,12 @@ public class EmployeesController(
         var result = await mediator.Send(command, cancellationToken);
 
         if (!result.IsSuccess)
+        {
+            if (result.Errors.Contains(EmployeeIdConflictException.UserMessage, StringComparer.Ordinal))
+                return Conflict(ApiResponse<EmployeeDto>.Failure("Employee ID conflict", result.Errors));
+
             return BadRequest(ApiResponse<EmployeeDto>.Failure("Employee creation failed",result.Errors));
+        }
 
         return StatusCode(
             StatusCodes.Status201Created,

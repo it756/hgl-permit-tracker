@@ -5,9 +5,6 @@ namespace EmployeeVisaManagement.Application.Interfaces;
 
 public interface IEmployeeRepository
 {
-    Task<long> GetNextEmployeeIdNumberAsync(
-        CancellationToken cancellationToken);
-
     Task<Employee> AddAsync(
         Employee employee,
         CancellationToken cancellationToken);

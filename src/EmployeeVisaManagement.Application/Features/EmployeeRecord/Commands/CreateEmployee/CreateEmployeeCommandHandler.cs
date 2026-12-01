@@ -2,6 +2,7 @@ using EmployeeVisaManagement.Application.DTOs;
 using EmployeeVisaManagement.Application.Interfaces;
 using EmployeeVisaManagement.Domain.Entities;
 using EmployeeVisaManagement.Domain.Enums;
+using EmployeeVisaManagement.Application.Exceptions;
 using EmployeeVisaManagement.Shared;
 using MediatR;
 using System.Text.Json;
@@ -35,19 +36,7 @@ public class CreateEmployeeCommandHandler(
         if (errors.Count > 0)
             return Result<EmployeeDto>.Fail(errors);
 
-        var employeeId = request.EmployeeId;
-
-        if (string.IsNullOrWhiteSpace(employeeId))
-        {
-            var employeeIdNumber = await employeeRepository.GetNextEmployeeIdNumberAsync(
-                cancellationToken);
-
-            employeeId = $"HGL{employeeIdNumber}";
-        }
-        else
-        {
-            employeeId = employeeId.Trim();
-        }
+        var employeeId = request.EmployeeId?.Trim() ?? string.Empty;
         var employee = new Employee
         {
             Id = Guid.NewGuid(),
@@ -64,33 +53,40 @@ public class CreateEmployeeCommandHandler(
             CreatedAt = DateTimeOffset.UtcNow
         };
 
-        await employeeRepository.AddWithAuditAsync(
-            employee,
-            new EmployeeVisaManagement.Domain.Entities.AuditLog
+        try
         {
-            Id = Guid.NewGuid(),
-            EntityType = "Employee",
-            EntityId = employee.EmployeeId,
-            Action = "Created",
-            PerformedByUserId = request.CreatedByUserId,
-            PerformedAt = employee.CreatedAt,
-            Changes = JsonSerializer.Serialize(new
-            {
-                before = (object?)null,
-                after = new
+            await employeeRepository.AddWithAuditAsync(
+                employee,
+                new EmployeeVisaManagement.Domain.Entities.AuditLog
                 {
-                    employee.EmployeeId,
-                    employee.FullName,
-                    employee.Sex,
-                    employee.PermitType,
-                    employee.PermitExpiryDate,
-                    employee.Subsidiary,
-                    employee.Qualifications,
-                    employee.RenewalDecision
-                }
-            })
-        },
-            cancellationToken);
+                    Id = Guid.NewGuid(),
+                    EntityType = "Employee",
+                    EntityId = employee.EmployeeId,
+                    Action = "Created",
+                    PerformedByUserId = request.CreatedByUserId,
+                    PerformedAt = employee.CreatedAt,
+                    Changes = JsonSerializer.Serialize(new
+                    {
+                        before = (object?)null,
+                        after = new
+                        {
+                            employee.EmployeeId,
+                            employee.FullName,
+                            employee.Sex,
+                            employee.PermitType,
+                            employee.PermitExpiryDate,
+                            employee.Subsidiary,
+                            employee.Qualifications,
+                            employee.RenewalDecision
+                        }
+                    })
+                },
+                cancellationToken);
+        }
+        catch (EmployeeIdConflictException)
+        {
+            return Result<EmployeeDto>.Fail(EmployeeIdConflictException.UserMessage);
+        }
 
         return Result<EmployeeDto>.Success(new EmployeeDto
         {

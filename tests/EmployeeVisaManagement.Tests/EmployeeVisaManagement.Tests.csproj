@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\EmployeeVisaManagement.Domain\EmployeeVisaManagement.Domain.csproj" />
     <ProjectReference Include="..\..\src\EmployeeVisaManagement.Application\EmployeeVisaManagement.Application.csproj" />
+    <ProjectReference Include="..\..\src\EmployeeVisaManagement.Infrastructure\EmployeeVisaManagement.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

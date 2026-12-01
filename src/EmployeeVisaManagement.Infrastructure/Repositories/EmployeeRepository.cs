@@ -1,20 +1,18 @@
 using EmployeeVisaManagement.Application.Interfaces;
 using EmployeeVisaManagement.Application.DTOs;
+using EmployeeVisaManagement.Application.Exceptions;
 using EmployeeVisaManagement.Domain.Entities;
 using EmployeeVisaManagement.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using System.Globalization;
+using System.Text.Json.Nodes;
 
 namespace EmployeeVisaManagement.Infrastructure.Repositories;
 
 public class EmployeeRepository(ApplicationDbContext context) : IEmployeeRepository
 {
-    public Task<long> GetNextEmployeeIdNumberAsync(
-        CancellationToken cancellationToken)
-    {
-        return context.Database
-            .SqlQuery<long>($"SELECT nextval('public.\"EmployeeIdSequence\"') AS \"Value\"")
-            .SingleAsync(cancellationToken);
-    }
+    private const long EmployeeIdSequenceLockKey = 2026120101;
 
     public async Task<Employee> AddAsync(
         Employee employee,
@@ -32,12 +30,135 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
         AuditLog auditLog,
         CancellationToken cancellationToken)
     {
-        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
-        await context.Employees.AddAsync(employee, cancellationToken);
-        await context.AuditLogs.AddAsync(auditLog, cancellationToken);
-        await context.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return employee;
+        try
+        {
+            await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock({EmployeeIdSequenceLockKey})",
+                cancellationToken);
+
+            var highestExistingId = await GetHighestGeneratedEmployeeIdNumberAsync(cancellationToken);
+            var suppliedIdNumber = TryGetGeneratedEmployeeIdNumber(employee.EmployeeId, out var parsedId)
+                ? parsedId
+                : 0;
+            await AdvanceEmployeeIdSequenceAsync(
+                Math.Max(highestExistingId, suppliedIdNumber),
+                cancellationToken);
+
+            if (string.IsNullOrWhiteSpace(employee.EmployeeId))
+            {
+                var employeeIdNumber = await context.Database
+                    .SqlQuery<long>($"SELECT nextval('public.\"EmployeeIdSequence\"') AS \"Value\"")
+                    .SingleAsync(cancellationToken);
+                employee.EmployeeId = $"HGL{employeeIdNumber}";
+                auditLog.Changes = SetCreatedEmployeeId(auditLog.Changes, employee.EmployeeId);
+            }
+
+            auditLog.EntityId = employee.EmployeeId;
+            await context.Employees.AddAsync(employee, cancellationToken);
+            await context.AuditLogs.AddAsync(auditLog, cancellationToken);
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return employee;
+        }
+        catch (DbUpdateException exception) when (IsEmployeeIdUniqueViolation(exception))
+        {
+            context.Entry(employee).State = EntityState.Detached;
+            context.Entry(auditLog).State = EntityState.Detached;
+            throw new EmployeeIdConflictException();
+        }
+    }
+
+    private Task<long> GetHighestGeneratedEmployeeIdNumberAsync(CancellationToken cancellationToken) =>
+        context.Database.SqlQuery<long>(
+                $"""
+                SELECT COALESCE(MAX(
+                    CASE
+                        WHEN "EmployeeId" ~ '^HGL[0-9]+$' THEN
+                            CASE
+                                WHEN SUBSTRING("EmployeeId" FROM 4)::numeric <= 9223372036854775807
+                                THEN SUBSTRING("EmployeeId" FROM 4)::numeric
+                            END
+                    END
+                ), 0)::bigint AS "Value"
+                FROM public."Employees"
+                """)
+            .SingleAsync(cancellationToken);
+
+    private Task<long> AdvanceEmployeeIdSequenceAsync(long target, CancellationToken cancellationToken)
+    {
+        if (target <= 0)
+            return Task.FromResult(0L);
+
+        return context.Database.SqlQuery<long>(
+                $"""
+                SELECT CASE
+                    WHEN {target} > last_value OR ({target} = last_value AND NOT is_called)
+                    THEN setval(
+                        'public."EmployeeIdSequence"'::regclass,
+                        GREATEST(last_value, {target}),
+                        true)
+                    ELSE last_value
+                END AS "Value"
+                FROM public."EmployeeIdSequence"
+                """)
+            .SingleAsync(cancellationToken);
+    }
+
+    private static bool TryGetGeneratedEmployeeIdNumber(string employeeId, out long number)
+    {
+        number = 0;
+        return employeeId.StartsWith("HGL", StringComparison.Ordinal) &&
+            long.TryParse(
+                employeeId.AsSpan(3),
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out number);
+    }
+
+    private static bool IsEmployeeIdUniqueViolation(DbUpdateException exception) =>
+        exception.GetBaseException() is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: "IX_Employees_EmployeeId"
+        };
+
+    private static string? SetCreatedEmployeeId(string? changes, string employeeId)
+    {
+        if (string.IsNullOrWhiteSpace(changes))
+            return changes;
+
+        var root = JsonNode.Parse(changes);
+        if (root is null)
+            return changes;
+
+        ReplaceEmptyEmployeeId(root, employeeId);
+        return root.ToJsonString();
+    }
+
+    private static void ReplaceEmptyEmployeeId(JsonNode? node, string employeeId)
+    {
+        if (node is JsonObject jsonObject)
+        {
+            foreach (var (key, value) in jsonObject.ToList())
+            {
+                if (key.Equals("EmployeeId", StringComparison.OrdinalIgnoreCase) &&
+                    value is JsonValue jsonValue &&
+                    jsonValue.TryGetValue<string>(out var existingId) &&
+                    string.IsNullOrWhiteSpace(existingId))
+                {
+                    jsonObject[key] = employeeId;
+                    continue;
+                }
+
+                ReplaceEmptyEmployeeId(value, employeeId);
+            }
+        }
+        else if (node is JsonArray jsonArray)
+        {
+            foreach (var value in jsonArray)
+                ReplaceEmptyEmployeeId(value, employeeId);
+        }
     }
 
     public async Task<Employee?> GetByIdAsync(
