@@ -13,7 +13,7 @@ The API allows the Vite development origin through its Development CORS policy. 
 
 ## Included screens
 
-- Sign in and HR registration
+- Sign in, HR registration, and Admin HR approval of new accounts
 - Employee overview, search, create, update, and Excel export
 - Google Sheets initial import preview and apply
 - Sheet change checks, unmatched employee resolution, and Admin HR proposal review
@@ -21,3 +21,10 @@ The API allows the Vite development origin through its Development CORS policy. 
 - Admin HR user listing and role promotion/demotion
 
 Access tokens stay in memory. Refresh uses the API's HTTP-only cookie.
+
+New registrations remain pending and cannot sign in until an Admin HR assigns
+the HR role. To bootstrap the first Admin HR, configure `AdminHr:UserIds` with
+the ID of a trusted existing user before starting the API. When no primary
+Admin HR exists, the startup role seeder promotes the first configured user and
+removes their pending-approval role. If no configured user exists, registrations
+remain pending until an administrator is provisioned.

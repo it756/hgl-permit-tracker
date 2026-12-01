@@ -20,7 +20,12 @@ public static class IdentityRoleSeeder
         var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>()
             .CreateLogger("EmployeeVisaManagement.Identity.RoleSeeder");
 
-        foreach (var roleName in new[] { IdentityRoleNames.AdminHr, IdentityRoleNames.Hr })
+        foreach (var roleName in new[]
+                 {
+                     IdentityRoleNames.AdminHr,
+                     IdentityRoleNames.Hr,
+                     IdentityRoleNames.PendingApproval
+                 })
         {
             if (!await roleManager.RoleExistsAsync(roleName))
             {
@@ -71,6 +76,15 @@ public static class IdentityRoleSeeder
                     if (!removeHrResult.Succeeded)
                         throw new InvalidOperationException(
                             $"Could not remove role '{IdentityRoleNames.Hr}' from user '{user.Id}'.");
+                }
+
+                if (currentRoles.Contains(IdentityRoleNames.PendingApproval))
+                {
+                    var approveResult = await userManager.RemoveFromRoleAsync(
+                        user, IdentityRoleNames.PendingApproval);
+                    if (!approveResult.Succeeded)
+                        throw new InvalidOperationException(
+                            $"Could not approve configured Admin HR user '{user.Id}'.");
                 }
             }
             else if (currentRoles.Count == 0)

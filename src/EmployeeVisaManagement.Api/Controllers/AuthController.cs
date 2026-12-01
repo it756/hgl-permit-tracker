@@ -22,6 +22,7 @@ public class AuthController(IMediator mediator, IWebHostEnvironment environment)
     private const string RefreshTokenCookiePath = "/api/v1/Auth";
 
     [HttpPost("register")]
+    [EnableRateLimiting("PublicAuthPolicy")]
     public async Task<IActionResult> Register(
         [FromBody] RegisterUserCommand command,
         CancellationToken cancellationToken = default)
@@ -43,7 +44,7 @@ public class AuthController(IMediator mediator, IWebHostEnvironment environment)
     }
 
     [HttpPost("login")]
-    [EnableRateLimiting("LoginPolicy")]
+    [EnableRateLimiting("PublicAuthPolicy")]
     public async Task<IActionResult> Login(
         [FromBody] LoginUserCommand command,
         CancellationToken cancellationToken = default)

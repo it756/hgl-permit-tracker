@@ -179,14 +179,14 @@ builder.Services.AddAuthentication(options =>
 
 builder.Services.AddRateLimiter(options =>
 {
-    options.AddPolicy("LoginPolicy", httpContext =>
+    options.AddPolicy("PublicAuthPolicy", httpContext =>
         RateLimitPartition.GetSlidingWindowLimiter(
             partitionKey: httpContext.Connection.RemoteIpAddress?.ToString()
                 ?? "unknown",
             factory: _ => new SlidingWindowRateLimiterOptions
             {
                 PermitLimit = 5,
-                Window = TimeSpan.FromMinutes(5),
+                Window = TimeSpan.FromMinutes(15),
                 SegmentsPerWindow = 5,
                 QueueLimit = 0,
                 AutoReplenishment = true

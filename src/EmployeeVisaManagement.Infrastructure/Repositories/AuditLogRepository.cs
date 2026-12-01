@@ -1,4 +1,5 @@
 using EmployeeVisaManagement.Application.Interfaces;
+using EmployeeVisaManagement.Application.Features.AuditLogs;
 using EmployeeVisaManagement.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -34,6 +35,41 @@ public sealed class AuditLogRepository(ApplicationDbContext context) : IAuditLog
                 item.Audit.Action, item.Audit.PerformedByUserId,
                 item.ActorName ?? "Unknown user", item.Audit.PerformedAt, item.Audit.Changes))
             .ToListAsync(cancellationToken);
-        return (items, totalCount);
+
+        var userIds = items
+            .Select(item => item.PerformedByUserId)
+            .Concat(items.SelectMany(item => AuditChangeFormatter.FindUserIds(item.Changes)))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        var userNames = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (userIds.Length > 0)
+        {
+            var users = await context.Users.AsNoTracking()
+                .Where(user => userIds.Contains(user.Id))
+                .Select(user => new { user.Id, user.FullName, user.Email, user.UserName })
+                .ToListAsync(cancellationToken);
+
+            userNames = users.ToDictionary(
+                user => user.Id,
+                user => !string.IsNullOrWhiteSpace(user.FullName)
+                    ? user.FullName
+                    : !string.IsNullOrWhiteSpace(user.Email)
+                        ? user.Email
+                        : user.UserName ?? user.Id,
+                StringComparer.Ordinal);
+        }
+
+        var formattedItems = items.Select(item => item with
+        {
+            PerformedByName = userNames.TryGetValue(item.PerformedByUserId, out var actorName)
+                ? actorName
+                : string.IsNullOrWhiteSpace(item.PerformedByName)
+                    ? "Unknown user"
+                    : item.PerformedByName,
+            Changes = AuditChangeFormatter.Format(item.Changes, userNames)
+        }).ToList();
+
+        return (formattedItems, totalCount);
     }
 }

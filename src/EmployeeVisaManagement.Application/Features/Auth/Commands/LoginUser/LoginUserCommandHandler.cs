@@ -35,7 +35,7 @@ public class LoginUserCommandHandler(
             email,
             request.Password);
 
-        if (user is null)
+        if (user is null || !user.IsApproved)
         {
             errors.Add("Invalid email or password.");
             return Result<AuthResult>.Fail(errors);

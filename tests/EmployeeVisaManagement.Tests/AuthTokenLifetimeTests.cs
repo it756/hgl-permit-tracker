@@ -54,12 +54,55 @@ public sealed class AuthTokenLifetimeTests
         Assert.Equal(900, result.Value!.ExpiresIn);
     }
 
-    private static UserDto CreateUser() => new()
+    [Fact]
+    public async Task Login_rejects_an_unapproved_user()
+    {
+        var user = CreateUser(isApproved: false);
+        var handler = new LoginUserCommandHandler(
+            new TestIdentityService(user),
+            new TestTokenService(accessTokenLifetimeSeconds: 900),
+            new TestContextRepository());
+
+        var result = await handler.Handle(
+            new LoginUserCommand(user.Email, "password"),
+            CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("Invalid email or password.", result.Errors);
+    }
+
+    [Fact]
+    public async Task Refresh_rejects_an_unapproved_user()
+    {
+        var user = CreateUser(isApproved: false);
+        var refreshToken = new RefreshToken
+        {
+            UserId = user.Id,
+            TokenHash = "hash:active-refresh-token",
+            CreatedAt = DateTimeOffset.UtcNow,
+            ExpiresAt = DateTimeOffset.UtcNow.AddDays(1)
+        };
+        var handler = new RefreshTokenCommandHandler(
+            new TestContextRepository(refreshToken),
+            new TestIdentityService(user),
+            new TestTokenService(accessTokenLifetimeSeconds: 900),
+            NullLogger<RefreshTokenCommandHandler>.Instance);
+
+        var result = await handler.Handle(
+            new RefreshTokenCommand("active-refresh-token"),
+            CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("User Not Found", result.Errors);
+    }
+
+    private static UserDto CreateUser(bool isApproved = true) => new()
     {
         Id = "user-id",
         FullName = "Sample User",
         Email = "sample@example.test",
-        SecurityStamp = "security-stamp"
+        SecurityStamp = "security-stamp",
+        IsApproved = isApproved
     };
 
     private sealed class TestTokenService(int accessTokenLifetimeSeconds) : ITokenService

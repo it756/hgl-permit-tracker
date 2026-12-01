@@ -77,6 +77,8 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .button-primary:hover:not(:disabled) { background: var(--teal-dark); transform: translateY(-1px); }
 .button-secondary { background: #fff; color: #52636b; border-color: #dce4e6; }
 .button-secondary:hover:not(:disabled) { background: #f8fbfa; border-color: #b9ccca; }
+.archive-action { color: #a45149; border-color: #f0deda; }
+.archive-action:hover:not(:disabled) { background: #fbf0ed; border-color: #e8c9c3; }
 .button-wide { width: 100%; min-height: 43px; justify-content: space-between; padding: 0 15px; }
 .button-small { min-height: 30px; font-size: 10px; padding: 0 10px; }
 .text-button { color: var(--teal); border: 0; background: transparent; padding: 4px; font-weight: 600; font-size: 10px; white-space: nowrap; }
@@ -107,6 +109,7 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .status-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 9px; color: #66777c; }.status-badge i,.access-active i { width: 6px; height: 6px; border-radius: 50%; background: #9aa7aa; }.status-good { color: #46846c; }.status-good i { background: #5d9b7e; }.status-bad { color: #b9594f; }.status-bad i { background: #d27969; }.status-warning { color: #a27c40; }.status-warning i { background: #d4a557; }
 .renewal { display: inline-flex; align-items: center; border-radius: 4px; padding: 3px 6px; background: #f1f4f4; color: #697a7f; font-size: 8px; }.renewal-renew { background: #e9f4ed; color: #4d866a; }.renewal-donotrenew { background: #fbefec; color: #b3675d; }
 .table-action { border: 0; color: #8b989a; background: transparent; letter-spacing: 1px; font-size: 10px; padding: 5px; }.table-action:hover { color: var(--teal); }
+.employee-row-actions { display: flex; gap: 6px; }
 .table-footer { min-height: 52px; border-top: 1px solid #edf0f0; display: flex; justify-content: space-between; align-items: center; color: #98a3a6; font-size: 9px; }.pagination { display: flex; gap: 11px; align-items: center; }.pagination button { width: 26px; height: 26px; border: 1px solid #e3e9e9; color: #718187; border-radius: 5px; background: #fff; }.pagination button:hover:not(:disabled) { border-color: #aac7c0; color: var(--teal); }.pagination span strong { color: #47575f; }
 .empty-state { min-height: 205px; padding: 30px 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }.empty-mark { width: 35px; height: 35px; margin-bottom: 10px; display: grid; place-items: center; color: #71988d; background: #eff6f1; border-radius: 11px; font-size: 20px; }.empty-state strong { font: 600 12px Manrope,sans-serif; color: #46565c; }.empty-state p { max-width: 300px; margin: 6px 0 0; color: #96a1a3; font-size: 10px; line-height: 1.5; }.empty-action { margin-top: 13px; }
 .loading-state { min-height: 180px; display: flex; justify-content: center; align-items: center; gap: 9px; color: #94a0a3; font-size: 10px; }.spinner { width: 16px; height: 16px; border: 2px solid #e6eeee; border-top-color: var(--teal); border-radius: 50%; animation: spin 1s linear infinite; }.spin { display: inline-block; animation: spin 1s linear infinite; }@keyframes spin { to { transform: rotate(360deg); } }

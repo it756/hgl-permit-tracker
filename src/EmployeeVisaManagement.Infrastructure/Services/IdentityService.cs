@@ -49,7 +49,7 @@ public sealed class IdentityService(
             return (null, errors);
         }
 
-        var roleResult = await userManager.AddToRoleAsync(user, IdentityRoleNames.Hr);
+        var roleResult = await userManager.AddToRoleAsync(user, IdentityRoleNames.PendingApproval);
         if (!roleResult.Succeeded)
         {
             await userManager.DeleteAsync(user);
@@ -103,6 +103,9 @@ public sealed class IdentityService(
             result.Succeeded);
 
         if (!result.Succeeded)
+            return null;
+
+        if (await userManager.IsInRoleAsync(user, IdentityRoleNames.PendingApproval))
             return null;
 
         var dtoTimer = Stopwatch.StartNew();
@@ -218,18 +221,24 @@ public sealed class IdentityService(
         return (await ToUserDtoAsync(user), []);
     }
 
-    private async Task<UserDto> ToUserDtoAsync(ApplicationUser user) => new()
+    private async Task<UserDto> ToUserDtoAsync(ApplicationUser user)
     {
-        Id = user.Id,
-        FullName = user.FullName,
-        Email = user.Email!,
-        Initials = user.Initials,
-        Roles = (await userManager.GetRolesAsync(user)).ToList(),
-        SecurityStamp = await userManager.GetSecurityStampAsync(user) ?? string.Empty,
-        IsPrimaryAdminHr = user.IsPrimaryAdminHr,
-        EnableNotifications = user.EnableNotifications,
-        CreatedAt = user.CreatedAt,
-        LastUpdatedAt = user.LastUpdatedAt
-    };
+        var roles = await userManager.GetRolesAsync(user);
+        var isApproved = !roles.Contains(IdentityRoleNames.PendingApproval);
+        return new UserDto
+        {
+            Id = user.Id,
+            FullName = user.FullName,
+            Email = user.Email!,
+            Initials = user.Initials,
+            Roles = roles.Where(role => role != IdentityRoleNames.PendingApproval).ToList(),
+            SecurityStamp = await userManager.GetSecurityStampAsync(user) ?? string.Empty,
+            IsPrimaryAdminHr = user.IsPrimaryAdminHr,
+            IsApproved = isApproved,
+            EnableNotifications = user.EnableNotifications,
+            CreatedAt = user.CreatedAt,
+            LastUpdatedAt = user.LastUpdatedAt
+        };
+    }
 
 }

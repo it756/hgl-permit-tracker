@@ -10,6 +10,7 @@ public sealed class UserDto
     public string Initials { get; set; } = string.Empty;
     public List<string> Roles { get; set; } = [];
     public bool IsPrimaryAdminHr { get; set; }
+    public bool IsApproved { get; set; }
     [JsonIgnore]
     public string SecurityStamp { get; set; } = string.Empty;
     public bool EnableNotifications { get; set; }

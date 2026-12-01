@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ApiError, apiRequest, downloadFile, resumeSession, setAccessToken, signIn, signOut } from './api'
 import type { AuditLog, Employee, EmployeeDashboardSummary, ImportPreview, ImportResult, LoginResult, Notification, Page, Proposal, ReminderScanResult, RenewalDecision, Sex, Subsidiary, SyncPreview, User } from './types'
@@ -7,7 +7,18 @@ import './App.css'
 
 type ToastMessage = { tone: 'success' | 'error'; text: string }
 type View = 'overview' | 'employees' | 'sheet' | 'notifications' | 'audit' | 'users'
+const viewIds: readonly string[] = ['overview', 'employees', 'sheet', 'notifications', 'audit', 'users']
 let loginEmailInMemory = ''
+
+function isView(value: string): value is View {
+  return viewIds.includes(value)
+}
+
+function viewFromHash(hash: string, isAdmin: boolean): View {
+  const requested = hash.replace(/^#\/?/, '')
+  if (!isView(requested) || (!isAdmin && (requested === 'audit' || requested === 'users'))) return 'overview'
+  return requested
+}
 
 function errorText(error: unknown): string {
   if (error instanceof ApiError) return [error.message, ...error.details].filter(Boolean).join(' ')
@@ -73,7 +84,7 @@ function LoginScreen({ onLogin, notify }: { onLogin: (session: LoginResult) => v
         setRegistering(false)
         setPassword('')
         setConfirmPassword('')
-        notify('Your HR account is ready. Sign in to continue.')
+        notify('Your account request was submitted. An Admin HR must approve it before you can sign in.')
       } else {
         onLogin(await signIn(email, password))
       }
@@ -101,7 +112,7 @@ function LoginScreen({ onLogin, notify }: { onLogin: (session: LoginResult) => v
         <div className="mobile-brand"><Brand /></div>
         <div className="eyebrow">{registering ? 'GET STARTED' : 'WELCOME BACK'}</div>
         <h2>{registering ? 'Create your account' : 'Sign in to your workspace'}</h2>
-        <p className="subheading">{registering ? 'Use your Harvest Group work email to register.' : 'Enter your work credentials to continue.'}</p>
+        <p className="subheading">{registering ? 'Use your Harvest Group work email. An Admin HR must approve your account before you can sign in.' : 'Enter your work credentials to continue.'}</p>
         {error && <div className="inline-error" role="alert">{error}</div>}
         <form className="form-stack" onSubmit={submit}>
           {registering && <label>Full name<input autoComplete="name" value={fullName} onChange={event => setFullName(event.target.value)} placeholder="Your full name" required /></label>}
@@ -123,9 +134,30 @@ function Brand() {
 }
 
 function Workspace({ user, toast, onLogout, notify }: { user: User; toast: ToastMessage | null; onLogout: () => void; notify: (text: string, tone?: ToastMessage['tone']) => void }) {
-  const [view, setView] = useState<View>('overview')
-  const [unread, setUnread] = useState(0)
   const isAdmin = user.roles.includes('Admin HR')
+  const [view, setViewState] = useState<View>(() => viewFromHash(window.location.hash, isAdmin))
+  const [unread, setUnread] = useState(0)
+  const setView = useCallback((next: View) => {
+    const target = !isAdmin && (next === 'audit' || next === 'users') ? 'overview' : next
+    setViewState(target)
+    if (window.location.hash !== `#${target}`) window.history.pushState(null, '', `#${target}`)
+  }, [isAdmin])
+
+  useEffect(() => {
+    const syncViewFromLocation = () => {
+      const next = viewFromHash(window.location.hash, isAdmin)
+      setViewState(next)
+      if (window.location.hash !== `#${next}`) window.history.replaceState(null, '', `#${next}`)
+    }
+    syncViewFromLocation()
+    window.addEventListener('popstate', syncViewFromLocation)
+    window.addEventListener('hashchange', syncViewFromLocation)
+    return () => {
+      window.removeEventListener('popstate', syncViewFromLocation)
+      window.removeEventListener('hashchange', syncViewFromLocation)
+    }
+  }, [isAdmin])
+
   const nav: { id: View; label: string; icon: string; admin?: boolean }[] = [
     { id: 'overview', label: 'Overview', icon: '▦' },
     { id: 'employees', label: 'Employees', icon: '♙' },
@@ -134,10 +166,6 @@ function Workspace({ user, toast, onLogout, notify }: { user: User; toast: Toast
     { id: 'audit', label: 'Audit history', icon: '◷', admin: true },
     { id: 'users', label: 'User access', icon: '♧', admin: true },
   ]
-
-  useEffect(() => {
-    apiRequest<number>('/notifications/unread-count').then(setUnread).catch(() => undefined)
-  }, [view])
 
   const title = nav.find(item => item.id === view)?.label ?? 'Overview'
   return <div className="workspace">
@@ -168,10 +196,10 @@ function Workspace({ user, toast, onLogout, notify }: { user: User; toast: Toast
         </div>
       </header>
       <main className="content-area">
-        {view === 'overview' && <Overview user={user} navigate={setView} notify={notify} />}
+        {view === 'overview' && <Overview user={user} unread={unread} onUnreadChange={setUnread} navigate={setView} notify={notify} />}
         {view === 'employees' && <EmployeesPage notify={notify} />}
         {view === 'sheet' && <SheetPage isAdmin={isAdmin} notify={notify} />}
-        {view === 'notifications' && <NotificationsPage isAdmin={isAdmin} notify={notify} onUnreadChange={setUnread} />}
+        {view === 'notifications' && <NotificationsPage isAdmin={isAdmin} unread={unread} notify={notify} onUnreadChange={setUnread} />}
         {view === 'audit' && isAdmin && <AuditPage notify={notify} />}
         {view === 'users' && isAdmin && <UsersPage user={user} notify={notify} />}
       </main>
@@ -184,26 +212,46 @@ function PageHeading({ eyebrow, title, description, action }: { eyebrow: string;
   return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action && <div className="heading-actions">{action}</div>}</div>
 }
 
-function Overview({ user, navigate, notify }: { user: User; navigate: (view: View) => void; notify: (text: string, tone?: ToastMessage['tone']) => void }) {
+function Overview({ user, unread, onUnreadChange, navigate, notify }: { user: User; unread: number; onUnreadChange: (count: number) => void; navigate: (view: View) => void; notify: (text: string, tone?: ToastMessage['tone']) => void }) {
   const [employees, setEmployees] = useState<Employee[]>([])
   const [summary, setSummary] = useState<EmployeeDashboardSummary | null>(null)
   const [loading, setLoading] = useState(true)
-  const [unread, setUnread] = useState(0)
   const [pending, setPending] = useState(0)
 
   useEffect(() => {
-    Promise.all([
-      apiRequest<Page<Employee>>('/Employees?page=1&pageSize=5'),
-      apiRequest<EmployeeDashboardSummary>('/Employees/dashboard-summary'),
-      apiRequest<number>('/notifications/unread-count'),
-      apiRequest<Proposal[]>('/employee-sheet-sync/proposals?status=PendingReview'),
-    ]).then(([employeePage, employeeSummary, unreadCount, proposals]) => {
-      setEmployees(employeePage.data)
-      setSummary(employeeSummary)
-      setUnread(unreadCount)
-      setPending(proposals.length)
-    }).catch(error => notify(errorText(error), 'error')).finally(() => setLoading(false))
-  }, [notify])
+    let active = true
+    const load = async () => {
+      try {
+        const [employeePage, employeeSummary] = await Promise.all([
+          apiRequest<Page<Employee>>('/Employees?page=1&pageSize=5'),
+          apiRequest<EmployeeDashboardSummary>('/Employees/dashboard-summary'),
+        ])
+        if (!active) return
+        setEmployees(employeePage.data)
+        setSummary(employeeSummary)
+        setLoading(false)
+
+        const optionalResults = await Promise.allSettled([
+          apiRequest<number>('/notifications/unread-count'),
+          apiRequest<Proposal[]>('/employee-sheet-sync/proposals?status=PendingReview'),
+        ])
+        if (!active) return
+        const errors: string[] = []
+        const [unreadResult, proposalsResult] = optionalResults
+        if (unreadResult.status === 'fulfilled') onUnreadChange(unreadResult.value)
+        else errors.push(errorText(unreadResult.reason))
+        if (proposalsResult.status === 'fulfilled') setPending(proposalsResult.value.length)
+        else errors.push(errorText(proposalsResult.reason))
+        if (errors.length) notify(errors.join(' '), 'error')
+      } catch (error) {
+        if (active) notify(errorText(error), 'error')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
+    return () => { active = false }
+  }, [notify, onUnreadChange])
 
   const recent = employees
   return <>
@@ -251,6 +299,7 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
   const [loading, setLoading] = useState(true)
   const [dialog, setDialog] = useState<Employee | 'create' | null>(null)
   const [saving, setSaving] = useState(false)
+  const [archivingId, setArchivingId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -288,6 +337,25 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
     finally { setSaving(false) }
   }
 
+  const archiveEmployee = async (employee: Employee) => {
+    const confirmed = window.confirm(
+      `Archive ${employee.fullName} (${employee.employeeId})? The record will be hidden from the active employee register but retained for audit purposes.`,
+    )
+    if (!confirmed) return
+
+    setArchivingId(employee.id)
+    try {
+      await apiRequest<void>(`/Employees/${employee.id}`, { method: 'DELETE' })
+      notify(`Employee ${employee.employeeId} archived.`)
+      if (employees.length === 1 && page > 1) setPage(current => current - 1)
+      else await load()
+    } catch (error) {
+      notify(errorText(error), 'error')
+    } finally {
+      setArchivingId(null)
+    }
+  }
+
   const exportEmployees = async () => {
     try { await downloadFile('/Employees/export', `Employees_${new Date().toISOString().slice(0, 10)}.xlsx`); notify('Excel export downloaded.') }
     catch (error) { notify(errorText(error), 'error') }
@@ -297,15 +365,16 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
     <PageHeading eyebrow="PEOPLE DIRECTORY" title="Employee register" description="Manage employee details and keep permit information up to date." action={<><button className="button button-secondary" onClick={exportEmployees}><span>↓</span> Export Excel</button><button className="button button-primary" onClick={() => setDialog('create')}><span>＋</span> Add employee</button></>} />
     <section className="surface register-panel">
       <div className="toolbar"><div><strong>{total.toLocaleString()} employees</strong><span className="toolbar-sub"> · Employee IDs are assigned automatically</span></div><label className="search-box"><span>⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search employees…" aria-label="Search employees" /><kbd>⌘ K</kbd></label></div>
-      {loading ? <Loading /> : employees.length ? <EmployeeTable employees={employees} onEdit={employee => setDialog(employee)} /> : <EmptyState title="No employees found" description={query ? 'Try another search term.' : 'Add an employee to begin building the register.'} action={!query && <button className="button button-primary" onClick={() => setDialog('create')}>Add employee</button>} />}
+      {loading ? <Loading /> : employees.length ? <EmployeeTable employees={employees} onEdit={employee => setDialog(employee)} onArchive={archiveEmployee} archivingId={archivingId} /> : <EmptyState title="No employees found" description={query ? 'Try another search term.' : 'Add an employee to begin building the register.'} action={!query && <button className="button button-primary" onClick={() => setDialog('create')}>Add employee</button>} />}
       <div className="table-footer"><span>Showing {employees.length ? (page - 1) * 10 + 1 : 0}–{Math.min(page * 10, total)} of {total}</span><div className="pagination"><button aria-label="Previous page" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>←</button><span>Page <strong>{page}</strong> of {pageCount}</span><button aria-label="Next page" disabled={page >= pageCount || loading} onClick={() => setPage(page + 1)}>→</button></div></div>
     </section>
     {dialog && <EmployeeDialog employee={dialog === 'create' ? null : dialog} saving={saving} onClose={() => setDialog(null)} onSave={saveEmployee} />}
   </>
 }
 
-function EmployeeTable({ employees, onEdit }: { employees: Employee[]; onEdit?: (employee: Employee) => void }) {
-  return <div className="table-scroll"><table className="data-table"><thead><tr><th>EMPLOYEE</th><th>PERMIT TYPE</th><th>EXPIRY DATE</th><th>SUBSIDIARY</th><th>RENEWAL</th><th>STATUS</th>{onEdit && <th />}</tr></thead><tbody>
+function EmployeeTable({ employees, onEdit, onArchive, archivingId = null }: { employees: Employee[]; onEdit?: (employee: Employee) => void; onArchive?: (employee: Employee) => void; archivingId?: string | null }) {
+  const hasActions = onEdit || onArchive
+  return <div className="table-scroll"><table className="data-table"><thead><tr><th>EMPLOYEE</th><th>PERMIT TYPE</th><th>EXPIRY DATE</th><th>SUBSIDIARY</th><th>RENEWAL</th><th>STATUS</th>{hasActions && <th>ACTIONS</th>}</tr></thead><tbody>
     {employees.map(employee => <tr key={employee.id}>
       <td><div className="employee-cell"><span className="avatar avatar-small">{initials(employee.fullName)}</span><span><strong>{employee.fullName}</strong><small>{employee.employeeId}</small></span></div></td>
       <td>{label(employee.permitType)}</td>
@@ -313,7 +382,10 @@ function EmployeeTable({ employees, onEdit }: { employees: Employee[]; onEdit?: 
       <td>{label(employee.subsidiary)}</td>
       <td><span className={`renewal renewal-${employee.renewalDecision?.toLowerCase() ?? 'pending'}`}>{label(employee.renewalDecision)}</span></td>
       <td><StatusBadge status={employee.permitStatus} /></td>
-      {onEdit && <td><button className="table-action" onClick={() => onEdit(employee)} aria-label={`Edit ${employee.fullName}`} title="Edit record">•••</button></td>}
+      {hasActions && <td><div className="employee-row-actions">
+        {onEdit && <button className="button button-secondary button-small" onClick={() => onEdit(employee)}>Edit</button>}
+        {onArchive && <button className="button button-secondary button-small archive-action" onClick={() => void onArchive(employee)} disabled={archivingId !== null} aria-label={`Archive ${employee.fullName}`}>{archivingId === employee.id ? 'Archiving…' : 'Archive'}</button>}
+      </div></td>}
     </tr>)}
   </tbody></table></div>
 }
@@ -459,25 +531,34 @@ function ProposalCard({ proposal, isAdmin, employeeId, onEmployeeId, onReview, o
   </article>
 }
 
-function NotificationsPage({ isAdmin, notify, onUnreadChange }: { isAdmin: boolean; notify: (text: string, tone?: ToastMessage['tone']) => void; onUnreadChange: (count: number) => void }) {
+function NotificationsPage({ isAdmin, unread, notify, onUnreadChange }: { isAdmin: boolean; unread: number; notify: (text: string, tone?: ToastMessage['tone']) => void; onUnreadChange: (count: number) => void }) {
   const [items, setItems] = useState<Notification[]>([])
   const [filter, setFilter] = useState<'all' | 'unread'>('all')
   const [loading, setLoading] = useState(true)
   const [scanning, setScanning] = useState(false)
   const [scanResult, setScanResult] = useState<ReminderScanResult | null>(null)
+  const requestId = useRef(0)
   const load = useCallback(async () => {
+    const currentRequestId = ++requestId.current
     setLoading(true)
     try {
       const [list, count] = await Promise.all([
         apiRequest<Notification[]>(`/notifications?count=100${filter === 'unread' ? '&isRead=false' : ''}`),
         apiRequest<number>('/notifications/unread-count'),
       ])
+      if (currentRequestId !== requestId.current) return
       setItems(list)
       onUnreadChange(count)
-    } catch (error) { notify(errorText(error), 'error') }
-    finally { setLoading(false) }
+    } catch (error) {
+      if (currentRequestId === requestId.current) notify(errorText(error), 'error')
+    } finally {
+      if (currentRequestId === requestId.current) setLoading(false)
+    }
   }, [filter, notify, onUnreadChange])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void load()
+    return () => { requestId.current += 1 }
+  }, [load])
 
   const setRead = async (item: Notification, read: boolean) => {
     try {
@@ -505,7 +586,7 @@ function NotificationsPage({ isAdmin, notify, onUnreadChange }: { isAdmin: boole
   }
 
   return <>
-    <PageHeading eyebrow="INBOX" title="Notifications" description="System alerts and upcoming permit reminders for your account." action={<>{isAdmin && <button className="button button-primary" onClick={() => void runScan()} disabled={scanning}>{scanning ? 'Scanning…' : 'Run reminder scan now'}</button>}<button className="button button-secondary" onClick={markAll} disabled={!items.some(item => !item.readAt)}>Mark all read</button></>} />
+    <PageHeading eyebrow="INBOX" title="Notifications" description="System alerts and upcoming permit reminders for your account." action={<>{isAdmin && <button className="button button-primary" onClick={() => void runScan()} disabled={scanning}>{scanning ? 'Scanning…' : 'Run reminder scan now'}</button>}<button className="button button-secondary" onClick={markAll} disabled={loading || unread === 0}>Mark all read</button></>} />
     {scanResult && <div className="access-info surface"><div className="access-info-icon">✓</div><p><strong>Scan completed for {scanResult.processingDateUtc}</strong><br />{scanResult.employeesMatched} employees matched the 60, 30 or 14 day windows · {scanResult.notificationsCreated} new in-app alerts · {scanResult.emailAttempts} email attempts · {scanResult.emailsSent} sent · {scanResult.emailFailures} failed. Previously sent reminders were skipped.</p></div>}
     <section className="surface notifications-panel"><div className="filter-tabs"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All notifications</button><button className={filter === 'unread' ? 'active' : ''} onClick={() => setFilter('unread')}>Unread</button></div>
       {loading ? <Loading /> : items.length === 0 ? <EmptyState title={filter === 'unread' ? 'You’re all caught up' : 'No notifications yet'} description={filter === 'unread' ? 'New alerts will show here when they need your attention.' : 'System alerts and permit reminders will appear here.'} /> : <div className="notification-list">{items.map(item => <article className={`notification-item ${item.readAt ? 'read' : 'unread'}`} key={item.id}><span className={`notification-type-icon ${item.type === 'SyncFailure' ? 'notify-danger' : 'notify-calendar'}`}>{item.type === 'SyncFailure' ? '!' : '◷'}</span><div className="notification-body"><div className="notification-title-row"><strong>{item.title}</strong>{!item.readAt && <span className="unread-dot" />}</div><p>{item.message}</p><small>{formatDateTime(item.createdAt)}</small></div><button className="text-button notification-toggle" onClick={() => void setRead(item, !item.readAt)}>{item.readAt ? 'Mark unread' : 'Mark read'}</button></article>)}</div>}
@@ -561,10 +642,14 @@ function AuditChanges({ value }: { value: string }) {
     if (before && after) {
       const fields = [...new Set([...Object.keys(before), ...Object.keys(after)])]
         .filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
-      return fields.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>FIELD</th><th>BEFORE</th><th>AFTER</th></tr></thead><tbody>{fields.map(field => <tr key={field}><td>{label(field)}</td><td>{auditValue(before[field])}</td><td>{auditValue(after[field])}</td></tr>)}</tbody></table></div> : <p className="audit-no-diff">No field differences were recorded.</p>
+      return fields.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>FIELD</th><th>BEFORE</th><th>AFTER</th></tr></thead><tbody>{fields.map(field => <tr key={field}><td>{auditFieldLabel(field)}</td><td>{auditValue(before[field])}</td><td>{auditValue(after[field])}</td></tr>)}</tbody></table></div> : <p className="audit-no-diff">No field differences were recorded.</p>
     }
     return <pre>{JSON.stringify(parsed, null, 2)}</pre>
   } catch { return <pre>{value}</pre> }
+}
+
+function auditFieldLabel(field: string): string {
+  return label(field.replace(/UserId$/i, ''))
 }
 
 function auditValue(value: unknown): string {
@@ -588,11 +673,16 @@ function UsersPage({ user, notify }: { user: User; notify: (text: string, tone?:
   useEffect(() => { void load() }, [load])
 
   const setRole = async (target: User, role: 'HR' | 'Admin HR') => {
-    if (!window.confirm(`Change ${target.fullName} to ${role}? They will need to sign in again.`)) return
+    const action = target.isApproved
+      ? `Change ${target.fullName} to ${role}? They will need to sign in again.`
+      : `Approve ${target.fullName} and grant HR access?`
+    if (!window.confirm(action)) return
     setUpdating(target.id)
     try {
       await apiRequest(`/admin/users/${encodeURIComponent(target.id)}/role`, { method: 'PUT', body: JSON.stringify({ role }) })
-      notify(`${target.fullName} is now ${role}.`)
+      notify(target.isApproved
+        ? `${target.fullName} is now ${role}.`
+        : `${target.fullName} is approved and now has HR access.`)
       await load()
     } catch (error) { notify(errorText(error), 'error') }
     finally { setUpdating(null) }
@@ -605,13 +695,14 @@ function UsersPage({ user, notify }: { user: User; notify: (text: string, tone?:
     <section className="surface users-panel"><div className="toolbar"><div><strong>{users.length} system users</strong><span className="toolbar-sub"> · Roles are applied to the next authenticated session</span></div><label className="search-box"><span>⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search users…" aria-label="Search users" /></label></div>
       {loading ? <Loading /> : filtered.length === 0 ? <EmptyState title="No users found" description={search ? 'Try another name or email.' : 'User accounts will appear here after registration.'} /> : <div className="table-scroll"><table className="data-table user-table"><thead><tr><th>USER</th><th>ROLE</th><th>ACCOUNT CREATED</th><th>ACCESS</th><th /></tr></thead><tbody>{filtered.map(target => {
         const targetIsAdmin = target.roles.includes('Admin HR')
+        const targetIsHr = target.roles.includes('HR')
         const isSelf = user.id === target.id
         const isPrimaryTarget = target.isPrimaryAdminHr
         const cannotDemote = targetIsAdmin && (!user.isPrimaryAdminHr || isPrimaryTarget || isSelf)
         return <tr key={target.id}><td><div className="employee-cell"><span className="avatar avatar-small">{target.initials || initials(target.fullName)}</span><span><strong>{target.fullName}</strong><small>{target.email}</small></span></div></td>
-          <td><span className={`role-pill ${targetIsAdmin ? 'role-admin' : 'role-hr'}`}>{targetIsAdmin ? 'Admin HR' : 'HR'}{isPrimaryTarget && <span className="primary-star"> · Primary</span>}</span></td>
-          <td>{formatDate(target.createdAt)}</td><td><span className="access-active"><i /> Active</span></td>
-          <td>{targetIsAdmin ? <button className="button button-secondary button-small" disabled={updating === target.id || cannotDemote} title={isPrimaryTarget ? 'The primary Admin HR cannot be demoted.' : !user.isPrimaryAdminHr ? 'Only the primary Admin HR can demote another Admin HR.' : isSelf ? 'You cannot demote your own account.' : ''} onClick={() => void setRole(target, 'HR')}>{updating === target.id ? 'Saving…' : 'Set as HR'}</button> : <button className="button button-secondary button-small" disabled={updating === target.id} onClick={() => void setRole(target, 'Admin HR')}>{updating === target.id ? 'Saving…' : 'Promote to Admin HR'}</button>}</td>
+          <td>{target.isApproved ? <span className={`role-pill ${targetIsAdmin ? 'role-admin' : 'role-hr'}`}>{targetIsAdmin ? 'Admin HR' : targetIsHr ? 'HR' : 'No role'}{isPrimaryTarget && <span className="primary-star"> · Primary</span>}</span> : <StatusBadge status="Pending approval" />}</td>
+          <td>{formatDate(target.createdAt)}</td><td><StatusBadge status={target.isApproved ? 'Active' : 'Pending'} /></td>
+          <td>{!target.isApproved ? <button className="button button-secondary button-small" disabled={updating === target.id} onClick={() => void setRole(target, 'HR')}>{updating === target.id ? 'Saving…' : 'Approve & grant HR'}</button> : targetIsAdmin ? <button className="button button-secondary button-small" disabled={updating === target.id || cannotDemote} title={isPrimaryTarget ? 'The primary Admin HR cannot be demoted.' : !user.isPrimaryAdminHr ? 'Only the primary Admin HR can demote another Admin HR.' : isSelf ? 'You cannot demote your own account.' : ''} onClick={() => void setRole(target, 'HR')}>{updating === target.id ? 'Saving…' : 'Set as HR'}</button> : <button className="button button-secondary button-small" disabled={updating === target.id} onClick={() => void setRole(target, 'Admin HR')}>{updating === target.id ? 'Saving…' : 'Promote to Admin HR'}</button>}</td>
         </tr>
       })}</tbody></table></div>}
     </section>
@@ -620,7 +711,7 @@ function UsersPage({ user, notify }: { user: User; notify: (text: string, tone?:
 
 function StatusBadge({ status }: { status: string }) {
   const key = status.toLowerCase()
-  const tone = ['active', 'approved', 'resolved', 'renew'].includes(key) ? 'good' : ['expired', 'rejected', 'invalid'].includes(key) ? 'bad' : ['notset', 'pendingreview', 'needsreview', 'pending', 'unmatched'].includes(key) ? 'warning' : 'neutral'
+  const tone = ['active', 'approved', 'resolved', 'renew'].includes(key) ? 'good' : ['expired', 'rejected', 'invalid'].includes(key) ? 'bad' : ['notset', 'pendingreview', 'needsreview', 'pending', 'pending approval', 'unmatched'].includes(key) ? 'warning' : 'neutral'
   return <span className={`status-badge status-${tone}`}><i />{label(status)}</span>
 }
 

@@ -2,6 +2,8 @@ import type { ApiResponse, LoginResult } from './types'
 
 const apiBase = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5170/api/v1').replace(/\/$/, '')
 let accessToken: string | null = null
+let refreshRequest: Promise<LoginResult | null> | null = null
+const inFlightGetRequests = new Map<string, Promise<unknown>>()
 
 export function setAccessToken(token: string | null) {
   accessToken = token
@@ -30,7 +32,14 @@ async function parseResponse<T>(response: Response): Promise<T> {
   return payload as T
 }
 
-async function refreshAccessToken(): Promise<LoginResult | null> {
+function refreshAccessToken(): Promise<LoginResult | null> {
+  if (!refreshRequest) {
+    refreshRequest = performTokenRefresh().finally(() => { refreshRequest = null })
+  }
+  return refreshRequest
+}
+
+async function performTokenRefresh(): Promise<LoginResult | null> {
   try {
     const response = await fetch(`${apiBase}/Auth/refresh`, { method: 'POST', credentials: 'include' })
     if (!response.ok) return null
@@ -42,7 +51,24 @@ async function refreshAccessToken(): Promise<LoginResult | null> {
   }
 }
 
-export async function apiRequest<T>(path: string, init: RequestInit = {}, canRefresh = true): Promise<T> {
+export function apiRequest<T>(path: string, init: RequestInit = {}, canRefresh = true): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (method !== 'GET') return performApiRequest<T>(path, init, canRefresh)
+
+  const key = `${path}|${accessToken ?? ''}|${canRefresh}`
+  const existing = inFlightGetRequests.get(key)
+  if (existing) return existing as Promise<T>
+
+  const request = performApiRequest<T>(path, init, canRefresh)
+  inFlightGetRequests.set(key, request)
+  void request.then(
+    () => { if (inFlightGetRequests.get(key) === request) inFlightGetRequests.delete(key) },
+    () => { if (inFlightGetRequests.get(key) === request) inFlightGetRequests.delete(key) },
+  )
+  return request
+}
+
+async function performApiRequest<T>(path: string, init: RequestInit, canRefresh: boolean): Promise<T> {
   const headers = new Headers(init.headers)
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
