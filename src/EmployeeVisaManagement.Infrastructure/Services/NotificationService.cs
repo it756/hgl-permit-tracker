@@ -105,11 +105,20 @@ public sealed class NotificationService(
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (Exception exception)
                 {
+                    // emailFailureCount++;
+                    // logger.LogError(
+                    //     "{EventName} failed for {RecipientUserId} at {ReminderDaysRemaining} days for {EmployeeCount} employees with {ExceptionType}",
+                    //     "Integration.Email.Send.Failed", user.Id, reminderGroup.Key, pendingEmails.Count,
+                    //     exception.GetType().FullName);
                     emailFailureCount++;
+
                     logger.LogError(
-                        "{EventName} failed for {RecipientUserId} at {ReminderDaysRemaining} days for {EmployeeCount} employees with {ExceptionType}",
-                        "Integration.Email.Send.Failed", user.Id, reminderGroup.Key, pendingEmails.Count,
-                        exception.GetType().FullName);
+                        exception,
+                        "{EventName} failed for {RecipientUserId} at {ReminderDaysRemaining} days for {EmployeeCount} employees",
+                        "Integration.Email.Send.Failed",
+                        user.Id,
+                        reminderGroup.Key,
+                        pendingEmails.Count);
                 }
             }
         }
@@ -196,7 +205,7 @@ public sealed class NotificationService(
             <html><body style="font-family:Arial,sans-serif;color:#222;line-height:1.5">
             <p>Dear HR Team,</p>
             <p>This is an automated reminder from the Employee Visa Management System.</p>
-            <p>The following employees have permits approaching their expiry dates within the next {reminderPeriod} days.</p>
+            <p>The following employee(s) have permits approaching their expiry dates within the next {reminderPeriod} days.</p>
             <p>Please review the employee details below and take the necessary action regarding their permit renewals.</p>
             <h3>Employees with Upcoming Permit Expiries</h3>
             <table style="border-collapse:collapse;width:100%" border="1" cellpadding="8" cellspacing="0">
