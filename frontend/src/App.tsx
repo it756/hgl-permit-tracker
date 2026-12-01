@@ -296,6 +296,7 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
   const [total, setTotal] = useState(0)
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'expired'>('all')
   const [loading, setLoading] = useState(true)
   const [dialog, setDialog] = useState<Employee | 'create' | null>(null)
   const [saving, setSaving] = useState(false)
@@ -319,6 +320,10 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
     const timer = window.setTimeout(() => { setPage(1); setQuery(search) }, 300)
     return () => window.clearTimeout(timer)
   }, [search])
+
+  const filteredEmployees = employees.filter(employee =>
+    statusFilter === 'all' || employee.permitStatus.toLowerCase() === statusFilter,
+  )
 
   const saveEmployee = async (values: EmployeeFormValue) => {
     setSaving(true)
@@ -364,9 +369,12 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
   return <>
     <PageHeading eyebrow="PEOPLE DIRECTORY" title="Employee register" description="Manage employee details and keep permit information up to date." action={<><button className="button button-secondary" onClick={exportEmployees}><span>↓</span> Export Excel</button><button className="button button-primary" onClick={() => setDialog('create')}><span>＋</span> Add employee</button></>} />
     <section className="surface register-panel">
-      <div className="toolbar"><div><strong>{total.toLocaleString()} employees</strong><span className="toolbar-sub"> · Employee IDs are assigned automatically</span></div><label className="search-box"><span>⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search employees…" aria-label="Search employees" /><kbd>⌘ K</kbd></label></div>
-      {loading ? <Loading /> : employees.length ? <EmployeeTable employees={employees} onEdit={employee => setDialog(employee)} onArchive={archiveEmployee} archivingId={archivingId} /> : <EmptyState title="No employees found" description={query ? 'Try another search term.' : 'Add an employee to begin building the register.'} action={!query && <button className="button button-primary" onClick={() => setDialog('create')}>Add employee</button>} />}
-      <div className="table-footer"><span>Showing {employees.length ? (page - 1) * 10 + 1 : 0}–{Math.min(page * 10, total)} of {total}</span><div className="pagination"><button aria-label="Previous page" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>←</button><span>Page <strong>{page}</strong> of {pageCount}</span><button aria-label="Next page" disabled={page >= pageCount || loading} onClick={() => setPage(page + 1)}>→</button></div></div>
+      <div className="toolbar"><div><strong>{total.toLocaleString()} employees</strong><span className="toolbar-sub"> · Employee IDs are assigned automatically</span></div><div className="toolbar-controls">
+        <label className="permit-status-filter"><span>Permit Status</span><select value={statusFilter} onChange={event => { setPage(1); setStatusFilter(event.target.value as typeof statusFilter) }} aria-label="Permit Status"><option value="all">All</option><option value="active">Active</option><option value="expired">Expired</option></select></label>
+        <label className="search-box"><span>⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search employees…" aria-label="Search employees" /><kbd>⌘ K</kbd></label>
+      </div></div>
+      {loading ? <Loading /> : filteredEmployees.length ? <EmployeeTable employees={filteredEmployees} onEdit={employee => setDialog(employee)} onArchive={archiveEmployee} archivingId={archivingId} /> : <EmptyState title="No employees found" description={statusFilter !== 'all' ? `No ${statusFilter} employees match on this page. Try another status, search, or page.` : query ? 'Try another search term.' : 'Add an employee to begin building the register.'} action={!query && statusFilter === 'all' && <button className="button button-primary" onClick={() => setDialog('create')}>Add employee</button>} />}
+      <div className="table-footer"><span>{statusFilter === 'all' ? `Showing ${employees.length ? (page - 1) * 10 + 1 : 0}–${Math.min(page * 10, total)} of ${total}` : `Showing ${filteredEmployees.length} matching on this page`}</span><div className="pagination"><button aria-label="Previous page" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>←</button><span>Page <strong>{page}</strong> of {pageCount}</span><button aria-label="Next page" disabled={page >= pageCount || loading} onClick={() => setPage(page + 1)}>→</button></div></div>
     </section>
     {dialog && <EmployeeDialog employee={dialog === 'create' ? null : dialog} saving={saving} onClose={() => setDialog(null)} onSave={saveEmployee} />}
   </>
