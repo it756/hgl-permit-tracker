@@ -96,6 +96,8 @@ public sealed class ArchiveEmployeeCommandHandlerTests
             int pageNumber,
             int pageSize,
             string? searchTerm,
+            EmployeeVisaManagement.Domain.Enums.PermitStatus? permitStatus,
+            DateOnly today,
             CancellationToken cancellationToken) =>
             throw new NotSupportedException();
     }

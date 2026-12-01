@@ -24,14 +24,21 @@ public class GetAllEmployeesQueryHandler(
         if (request.PageSize < 1 || request.PageSize > 100)
             errors.Add("Page Size must be between 1 and 100.");
 
+        if (request.PermitStatus.HasValue &&
+            !Enum.IsDefined(typeof(PermitStatus), request.PermitStatus.Value))
+            errors.Add("Permit Status is invalid.");
+
         if (errors.Count > 0)
             return Result<PaginatedResponse<EmployeeDto>>.Fail(errors);
 
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var (employees, totalCount) =
             await employeeRepository.GetPagedAsync(
                 request.PageNumber,
                 request.PageSize,
                 request.SearchTerm,
+                request.PermitStatus,
+                today,
                 cancellationToken);
 
         var employeeDtos = employees.Select(employee => new EmployeeDto
@@ -42,7 +49,7 @@ public class GetAllEmployeesQueryHandler(
             Sex = employee.Sex,
             PermitType = employee.PermitType,
             PermitExpiryDate = employee.PermitExpiryDate,
-            PermitStatus = PermitStatusResolver.Resolve(employee.PermitExpiryDate, DateOnly.FromDateTime(DateTime.UtcNow)),
+            PermitStatus = PermitStatusResolver.Resolve(employee.PermitExpiryDate, today),
             Subsidiary = employee.Subsidiary,
             Qualifications = employee.Qualifications,
             RenewalDecision = employee.RenewalDecision,

@@ -12,6 +12,7 @@ using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.ExportE
 using System.Security.Claims;
 using EmployeeVisaManagement.Application.DTOs;
 using EmployeeVisaManagement.Application.Interfaces;
+using EmployeeVisaManagement.Domain.Enums;
 using EmployeeVisaManagement.Shared.Responses;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -161,12 +162,14 @@ public class EmployeesController(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10,
         [FromQuery] string? searchTerm = null,
+        [FromQuery] PermitStatus? permitStatus = null,
         CancellationToken cancellationToken = default)
     {
         var query = new GetAllEmployeesQuery(
             page,
             pageSize,
-            searchTerm);
+            searchTerm,
+            permitStatus);
 
         var result = await mediator.Send(query, cancellationToken);
 

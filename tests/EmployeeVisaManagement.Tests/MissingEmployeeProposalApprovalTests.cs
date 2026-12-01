@@ -112,6 +112,8 @@ public sealed class MissingEmployeeProposalApprovalTests
             int pageNumber,
             int pageSize,
             string? searchTerm,
+            PermitStatus? permitStatus,
+            DateOnly today,
             CancellationToken cancellationToken) =>
             throw new NotSupportedException();
     }

@@ -2,6 +2,7 @@ using EmployeeVisaManagement.Application.Interfaces;
 using EmployeeVisaManagement.Application.DTOs;
 using EmployeeVisaManagement.Application.Exceptions;
 using EmployeeVisaManagement.Domain.Entities;
+using EmployeeVisaManagement.Domain.Enums;
 using EmployeeVisaManagement.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -204,9 +205,20 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
     int pageNumber,
     int pageSize,
     string? searchTerm,
+    PermitStatus? permitStatus,
+    DateOnly today,
     CancellationToken cancellationToken)
     {
         var query = context.Employees.AsNoTracking();
+
+        query = permitStatus switch
+        {
+            PermitStatus.Active => query.Where(employee => employee.PermitExpiryDate >= today),
+            PermitStatus.Expired => query.Where(employee => employee.PermitExpiryDate < today),
+            PermitStatus.NotSet => query.Where(employee => employee.PermitExpiryDate == null),
+            null => query,
+            _ => query
+        };
 
         if (!string.IsNullOrWhiteSpace(searchTerm))
         {

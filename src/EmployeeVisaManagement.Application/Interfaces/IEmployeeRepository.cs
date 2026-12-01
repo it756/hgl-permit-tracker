@@ -1,4 +1,5 @@
 using EmployeeVisaManagement.Domain.Entities;
+using EmployeeVisaManagement.Domain.Enums;
 using EmployeeVisaManagement.Application.DTOs;
 
 namespace EmployeeVisaManagement.Application.Interfaces;
@@ -31,6 +32,8 @@ public interface IEmployeeRepository
     int pageNumber,
     int pageSize,
     string? searchTerm,
+    PermitStatus? permitStatus,
+    DateOnly today,
     CancellationToken cancellationToken);
 
     Task<EmployeeDashboardSummaryDto> GetDashboardSummaryAsync(
