@@ -230,6 +230,23 @@ public sealed class CheckEmployeeSheetSyncHandler(
         run.FlaggedProposalCount = flaggedCount;
         await syncRuns.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        if (createdCount > 0)
+        {
+            try
+            {
+                await notifications.NotifyAdminHrOfPendingSheetProposalsAsync(
+                    createdCount,
+                    CancellationToken.None);
+            }
+            catch (Exception notificationException)
+            {
+                logger.LogError(
+                    notificationException,
+                    "{EventName} failed after sync run {SyncRunId} committed",
+                    "Notification.PendingSheetProposals.Failed",
+                    run.Id);
+            }
+        }
         return Result<EmployeeSheetSyncPreviewDto>.Success(comparison.Preview);
         }
         catch (Exception exception)

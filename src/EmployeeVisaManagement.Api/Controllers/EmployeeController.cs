@@ -1,12 +1,14 @@
 
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.CreateEmployee;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.ArchiveEmployee;
+using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.UnarchiveEmployee;
 using EmployeeVisaManagement.Application.Exceptions;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.UpdateEmployeeRecord;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.UpdateRenewalDecision;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.GetSingleEmployee;
 using static EmployeeVisaManagement.Shared.Responses.ApiResponse<EmployeeVisaManagement.Application.DTOs.EmployeeDto>;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.GetAllEmployees;
+using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.GetArchivedEmployees;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.GetEmployeeDashboardSummary;
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Queries.ExportEmployees;
 using System.Security.Claims;
@@ -182,6 +184,31 @@ public class EmployeesController(
                 "Employees retrieved successfully"));
     }
 
+    /// <summary>Returns archived employees with optional name search and pagination.</summary>
+    [HttpGet("archived")]
+    [ProducesResponseType(typeof(ApiResponse<PaginatedResponse<ArchivedEmployeeDto>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<PaginatedResponse<ArchivedEmployeeDto>>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetArchivedEmployees(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        [FromQuery] string? searchTerm = null,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await mediator.Send(
+            new GetArchivedEmployeesQuery(page, pageSize, searchTerm),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+            return BadRequest(ApiResponse<PaginatedResponse<ArchivedEmployeeDto>>.Failure(
+                "Unable to retrieve archived employees",
+                result.Errors));
+
+        return Ok(ApiResponse<PaginatedResponse<ArchivedEmployeeDto>>.Success(
+            result.Value!,
+            "Archived employees retrieved successfully"));
+    }
+
     /// <summary>Returns employee and permit counts for the dashboard.</summary>
     [HttpGet("dashboard-summary")]
     [ProducesResponseType(typeof(ApiResponse<EmployeeDashboardSummaryDto>), StatusCodes.Status200OK)]
@@ -246,6 +273,38 @@ public class EmployeesController(
 
             return BadRequest(
                 ApiResponse<object>.Failure("Employee archive failed", result.Errors));
+        }
+
+        return NoContent();
+    }
+
+    /// <summary>Restores an archived employee to the active register.</summary>
+    [HttpPost("{id:guid}/unarchive")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UnarchiveEmployee(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId))
+            return Unauthorized(ApiResponse<object>.Failure("User not authenticated", null));
+
+        var result = await mediator.Send(
+            new UnarchiveEmployeeCommand(id, userId),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            if (result.Errors.Contains("Employee Not Found"))
+                return NotFound(ApiResponse<object>.Failure("Employee Not Found", result.Errors));
+
+            if (result.Errors.Contains("Employee is not archived."))
+                return Conflict(ApiResponse<object>.Failure("Employee is not archived", result.Errors));
+
+            return BadRequest(ApiResponse<object>.Failure("Employee unarchive failed", result.Errors));
         }
 
         return NoContent();

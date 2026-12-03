@@ -1,8 +1,11 @@
 using EmployeeVisaManagement.Application.Interfaces;
 using EmployeeVisaManagement.Domain.Entities;
 using EmployeeVisaManagement.Infrastructure.Data;
+using EmployeeVisaManagement.Infrastructure.Identity;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using System.Diagnostics;
 using System.Net;
 using System.Text;
@@ -12,6 +15,7 @@ namespace EmployeeVisaManagement.Infrastructure.Services;
 public sealed class NotificationService(
     ApplicationDbContext context,
     INotificationEmailSender emailSender,
+    IOptions<NotificationEmailOptions> emailOptions,
     ILogger<NotificationService> logger) : INotificationService
 {
     private static readonly int[] ReminderDays = [60, 30, 14];
@@ -57,7 +61,10 @@ public sealed class NotificationService(
             })
             .Where(item => ReminderDays.Contains(item.DaysRemaining))
             .GroupBy(item => item.DaysRemaining);
-        var matchedEmployeeCount = reminders.Sum(group => group.Count());
+        var expiredEmployees = employees
+            .Where(employee => employee.PermitExpiryDate < today)
+            .ToList();
+        var matchedEmployeeCount = reminders.Sum(group => group.Count()) + expiredEmployees.Count;
 
         foreach (var reminderGroup in reminders)
         {
@@ -90,44 +97,143 @@ public sealed class NotificationService(
                 if (pendingEmails.Count == 0 || string.IsNullOrWhiteSpace(user.Email)) continue;
 
                 emailAttemptCount++;
-                try
+                var reminderDays = reminderGroup.Key;
+                var subject = $"Permit expiry reminder - next {reminderDays} days";
+                var emailSent = await TrySendEmailAsync(
+                    user.Id,
+                    user.Email,
+                    subject,
+                    () => BuildVisaExpiryEmail(reminderDays, pendingEmails.Select(item => item.Employee)),
+                    "visa-expiry-reminder",
+                    cancellationToken);
+                if (emailSent)
                 {
-                    var reminderDays = reminderGroup.Key;
-                    var subject = $"Permit expiry reminder - next {reminderDays} days";
-                    var body = BuildVisaExpiryEmail(reminderDays, pendingEmails.Select(item => item.Employee));
-                    await emailSender.SendAsync(user.Email, subject, body, cancellationToken);
                     var sentAt = DateTimeOffset.UtcNow;
                     foreach (var item in pendingEmails)
                         item.Notification.EmailSentAt = sentAt;
                     await context.SaveChangesAsync(cancellationToken);
                     emailSentCount++;
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                catch (Exception exception)
-                {
-                    // emailFailureCount++;
-                    // logger.LogError(
-                    //     "{EventName} failed for {RecipientUserId} at {ReminderDaysRemaining} days for {EmployeeCount} employees with {ExceptionType}",
-                    //     "Integration.Email.Send.Failed", user.Id, reminderGroup.Key, pendingEmails.Count,
-                    //     exception.GetType().FullName);
-                    emailFailureCount++;
-
-                    logger.LogError(
-                        exception,
-                        "{EventName} failed for {RecipientUserId} at {ReminderDaysRemaining} days for {EmployeeCount} employees",
-                        "Integration.Email.Send.Failed",
-                        user.Id,
-                        reminderGroup.Key,
-                        pendingEmails.Count);
-                }
+                else emailFailureCount++;
             }
         }
+
+        foreach (var user in users)
+        {
+            var existingNotifications = await context.Set<Notification>()
+                .Where(notification => notification.UserId == user.Id && notification.Type == "VisaExpired")
+                .ToDictionaryAsync(notification => notification.DeduplicationKey, cancellationToken);
+            var groupNotifications = new List<(Employee Employee, Notification Notification)>();
+            foreach (var employee in expiredEmployees)
+            {
+                var key = $"visa-expired:{employee.Id}:{employee.PermitExpiryDate:yyyy-MM-dd}:{user.Id}";
+                if (!existingNotifications.TryGetValue(key, out var notification))
+                {
+                    notification = NewNotification(user.Id, "VisaExpired",
+                        "Permit has expired",
+                        $"{employee.FullName} ({employee.EmployeeId}) has a permit that expired on {employee.PermitExpiryDate:yyyy-MM-dd}.",
+                        key);
+                    context.Add(notification);
+                    createdCount++;
+                }
+
+                groupNotifications.Add((employee, notification));
+            }
+
+            await context.SaveChangesAsync(cancellationToken);
+            var pendingEmails = groupNotifications
+                .Where(item => item.Notification.EmailSentAt is null)
+                .ToList();
+            if (pendingEmails.Count == 0 || string.IsNullOrWhiteSpace(user.Email)) continue;
+
+            emailAttemptCount++;
+            var emailSent = await TrySendEmailAsync(
+                user.Id,
+                user.Email,
+                "Expired permit notification",
+                () => BuildExpiredVisaEmail(pendingEmails.Select(item => item.Employee)),
+                "expired-visa-notification",
+                cancellationToken);
+            if (emailSent)
+            {
+                var sentAt = DateTimeOffset.UtcNow;
+                foreach (var item in pendingEmails)
+                    item.Notification.EmailSentAt = sentAt;
+                await context.SaveChangesAsync(cancellationToken);
+                emailSentCount++;
+            }
+            else emailFailureCount++;
+        }
+
         logger.LogInformation(
             "{EventName} completed for {ProcessingDateUtc} in {DurationMs:0.000} ms with {CreatedCount} notifications, {EmailAttemptCount} email attempts, {EmailSentCount} sent, and {EmailFailureCount} failed",
             "Notification.VisaExpiry.Processed", today, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds,
             createdCount, emailAttemptCount, emailSentCount, emailFailureCount);
         return new VisaExpiryReminderScanResult(today, matchedEmployeeCount, createdCount,
             emailAttemptCount, emailSentCount, emailFailureCount);
+    }
+
+    public async Task SendAccountApprovalEmailAsync(
+        string userId,
+        string recipientEmail,
+        string recipientName,
+        CancellationToken cancellationToken)
+    {
+        await TrySendEmailAsync(
+            userId,
+            recipientEmail,
+            "Your account has been approved",
+            () => BuildAccountApprovalEmail(recipientName),
+            "account-approval",
+            cancellationToken);
+    }
+
+    public async Task NotifyAdminHrOfPendingSheetProposalsAsync(
+        int proposalCount,
+        CancellationToken cancellationToken)
+    {
+        if (proposalCount <= 0) return;
+
+        try
+        {
+            var recipients = await (
+                from user in context.Users.AsNoTracking()
+                join userRole in context.UserRoles.AsNoTracking() on user.Id equals userRole.UserId
+                join role in context.Roles.AsNoTracking() on userRole.RoleId equals role.Id
+                where role.Name == IdentityRoleNames.AdminHr &&
+                    user.EnableNotifications &&
+                    user.Email != null &&
+                    user.Email != string.Empty
+                select new { user.Id, user.Email })
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+            var subject = proposalCount == 1
+                ? "A new Google Sheets proposal is pending review"
+                : $"{proposalCount} new Google Sheets proposals are pending review";
+            foreach (var recipient in recipients)
+            {
+                await TrySendEmailAsync(
+                    recipient.Id,
+                    recipient.Email!,
+                    subject,
+                    () => BuildPendingProposalsEmail(proposalCount),
+                    "pending-sheet-proposals",
+                    cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(
+                exception,
+                "{EventName} failed while finding Admin HR recipients for {ProposalCount} proposals",
+                "Notification.PendingSheetProposals.Failed",
+                proposalCount);
+        }
     }
 
     public async Task<List<Notification>> GetForUserAsync(string userId, bool? isRead, int count, CancellationToken cancellationToken)
@@ -184,7 +290,54 @@ public sealed class NotificationService(
         DeduplicationKey = key, CreatedAt = DateTimeOffset.UtcNow
     };
 
-    private static string BuildVisaExpiryEmail(int reminderPeriod, IEnumerable<Employee> employees)
+    private async Task<bool> TrySendEmailAsync(
+        string userId,
+        string recipientEmail,
+        string subject,
+        Func<string> bodyFactory,
+        string notificationType,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await emailSender.SendAsync(recipientEmail, subject, bodyFactory(), cancellationToken);
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(
+                exception,
+                "{EventName} failed for {RecipientUserId} and {NotificationType}",
+                "Integration.Email.Send.Failed",
+                userId,
+                notificationType);
+            return false;
+        }
+    }
+
+    private string BuildVisaExpiryEmail(int reminderPeriod, IEnumerable<Employee> employees) =>
+        BuildPermitEmail(
+            "Employees with Upcoming Permit Expiries",
+            $"The following employee(s) have permits approaching their expiry dates within the next {reminderPeriod} days.",
+            employees,
+            "employees");
+
+    private string BuildExpiredVisaEmail(IEnumerable<Employee> employees) =>
+        BuildPermitEmail(
+            "Employees with Expired Permits",
+            "The following employee(s) have permits that have expired.",
+            employees,
+            "employees");
+
+    private string BuildPermitEmail(
+        string heading,
+        string description,
+        IEnumerable<Employee> employees,
+        string route)
     {
         var employeeList = employees.ToList();
         var rows = new StringBuilder();
@@ -200,22 +353,67 @@ public sealed class NotificationService(
                 .Append("</tr>");
         }
 
+        var websiteUrl = WebUtility.HtmlEncode(GetWebsiteUrl(route));
         return $"""
             <!doctype html>
             <html><body style="font-family:Arial,sans-serif;color:#222;line-height:1.5">
             <p>Dear HR Team,</p>
             <p>This is an automated reminder from the Employee Visa Management System.</p>
-            <p>The following employee(s) have permits approaching their expiry dates within the next {reminderPeriod} days.</p>
+            <p>{WebUtility.HtmlEncode(description)}</p>
             <p>Please review the employee details below and take the necessary action regarding their permit renewals.</p>
-            <h3>Employees with Upcoming Permit Expiries</h3>
+            <h3>{WebUtility.HtmlEncode(heading)}</h3>
             <table style="border-collapse:collapse;width:100%" border="1" cellpadding="8" cellspacing="0">
               <thead><tr><th>Employee ID</th><th>Employee Name</th><th>Permit Type</th><th>Expiry Date</th><th>Subsidiary</th><th>Renewal Decision</th></tr></thead>
               <tbody>{rows}</tbody>
             </table>
             <p><strong>Total Employees:</strong> {employeeList.Count}</p>
+            <p><a href="{websiteUrl}">Open the employee register</a></p>
             <p>This is an automatically generated notification. No reply is required.</p>
             <p>Kind regards,<br>Employee Visa Management System</p>
             </body></html>
             """;
+    }
+
+    private string BuildAccountApprovalEmail(string recipientName)
+    {
+        var websiteUrl = WebUtility.HtmlEncode(GetWebsiteUrl());
+        return $"""
+            <!doctype html>
+            <html><body style="font-family:Arial,sans-serif;color:#222;line-height:1.5">
+            <p>Hello {WebUtility.HtmlEncode(recipientName)},</p>
+            <p>Your Employee Visa Management account has been approved. You can now sign in and access the application.</p>
+            <p><a href="{websiteUrl}">Open Employee Visa Management</a></p>
+            <p>This is an automatically generated notification. No reply is required.</p>
+            <p>Kind regards,<br>Employee Visa Management System</p>
+            </body></html>
+            """;
+    }
+
+    private string BuildPendingProposalsEmail(int proposalCount)
+    {
+        var websiteUrl = WebUtility.HtmlEncode(GetWebsiteUrl("sheet"));
+        var proposalDescription = proposalCount == 1
+            ? "1 new Google Sheets proposal is waiting for review."
+            : $"{proposalCount} new Google Sheets proposals are waiting for review.";
+        return $"""
+            <!doctype html>
+            <html><body style="font-family:Arial,sans-serif;color:#222;line-height:1.5">
+            <p>Dear Admin HR Team,</p>
+            <p>{proposalDescription}</p>
+            <p><a href="{websiteUrl}">Review Google Sheets proposals</a></p>
+            <p>This is an automatically generated notification. No reply is required.</p>
+            <p>Kind regards,<br>Employee Visa Management System</p>
+            </body></html>
+            """;
+    }
+
+    private string GetWebsiteUrl(string? route = null)
+    {
+        var configuredUrl = emailOptions.Value.WebsiteUrl.Trim().TrimEnd('/');
+        if (!Uri.TryCreate(configuredUrl, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            throw new InvalidOperationException("EmailSettings:WebsiteUrl must be an absolute HTTP or HTTPS URL.");
+
+        return route is null ? configuredUrl : $"{configuredUrl}/#{route}";
     }
 }

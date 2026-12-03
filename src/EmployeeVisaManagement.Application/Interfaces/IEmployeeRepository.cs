@@ -17,6 +17,10 @@ public interface IEmployeeRepository
     Guid id,
     CancellationToken cancellationToken);
 
+    Task<Employee?> GetByIdIncludingArchivedAsync(
+        Guid id,
+        CancellationToken cancellationToken);
+
     Task<List<Employee>> GetAllAsync(
         CancellationToken cancellationToken);
 
@@ -35,6 +39,13 @@ public interface IEmployeeRepository
     PermitStatus? permitStatus,
     DateOnly today,
     CancellationToken cancellationToken);
+
+    Task<(List<ArchivedEmployeeDto> Employees, int TotalCount)> GetArchivedPagedAsync(
+        int pageNumber,
+        int pageSize,
+        string? searchTerm,
+        DateOnly today,
+        CancellationToken cancellationToken);
 
     Task<EmployeeDashboardSummaryDto> GetDashboardSummaryAsync(
         DateOnly today,

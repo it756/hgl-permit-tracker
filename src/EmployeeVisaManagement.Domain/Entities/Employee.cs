@@ -48,4 +48,18 @@ public class Employee
         UpdatedByUserId = userId;
         UpdatedAt = archivedAt;
     }
+
+    public void Unarchive(string userId, DateTimeOffset unarchivedAt)
+    {
+        if (string.IsNullOrWhiteSpace(userId))
+            throw new ArgumentException("An unarchiving user is required.", nameof(userId));
+
+        if (!ArchivedAt.HasValue)
+            throw new InvalidOperationException("Employee is not archived.");
+
+        ArchivedByUserId = null;
+        ArchivedAt = null;
+        UpdatedByUserId = userId;
+        UpdatedAt = unarchivedAt;
+    }
 }

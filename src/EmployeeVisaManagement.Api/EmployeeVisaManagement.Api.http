@@ -17,6 +17,19 @@ Accept: application/json
 DELETE {{EmployeeVisaManagement.Api_HostAddress}}/api/v1/employees/{{employeeId}}
 Authorization: Bearer {{accessToken}}
 
+### List archived employees
+GET {{EmployeeVisaManagement.Api_HostAddress}}/api/v1/employees/archived?page=1&pageSize=10
+Authorization: Bearer {{accessToken}}
+Accept: application/json
+
+###
+
+### Restore an archived employee
+POST {{EmployeeVisaManagement.Api_HostAddress}}/api/v1/employees/{{employeeId}}/unarchive
+Authorization: Bearer {{accessToken}}
+
+###
+
 ### A missing or already archived employee returns 404
 DELETE {{EmployeeVisaManagement.Api_HostAddress}}/api/v1/employees/00000000-0000-0000-0000-000000000099
 Authorization: Bearer {{accessToken}}

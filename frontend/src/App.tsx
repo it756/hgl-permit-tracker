@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ApiError, apiRequest, downloadFile, resumeSession, setAccessToken, signIn, signOut } from './api'
-import type { AuditLog, Employee, EmployeeDashboardSummary, ImportPreview, ImportResult, LoginResult, Notification, Page, Proposal, ReminderScanResult, RenewalDecision, Sex, Subsidiary, SyncPreview, User } from './types'
+import type { ArchivedEmployee, AuditLog, Employee, EmployeeDashboardSummary, ImportPreview, ImportResult, LoginResult, Notification, Page, Proposal, ReminderScanResult, RenewalDecision, Sex, Subsidiary, SyncPreview, User } from './types'
 import { label, permitTypes, renewalDecisions, subsidiaries } from './types'
 import './App.css'
 
@@ -291,6 +291,8 @@ function StatCard({ label: title, value, caption, icon, tone }: { label: string;
 
 function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage['tone']) => void }) {
   const [employees, setEmployees] = useState<Employee[]>([])
+  const [archivedEmployees, setArchivedEmployees] = useState<ArchivedEmployee[]>([])
+  const [registerSection, setRegisterSection] = useState<'active' | 'archived'>('active')
   const [page, setPage] = useState(1)
   const [pageCount, setPageCount] = useState(1)
   const [total, setTotal] = useState(0)
@@ -298,30 +300,49 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'expired'>('all')
   const [loading, setLoading] = useState(true)
+  const loadRequestId = useRef(0)
   const [dialog, setDialog] = useState<Employee | 'create' | null>(null)
   const [saving, setSaving] = useState(false)
   const [archivingId, setArchivingId] = useState<string | null>(null)
+  const [unarchivingId, setUnarchivingId] = useState<string | null>(null)
   const load = useCallback(async () => {
+    const requestId = ++loadRequestId.current
     setLoading(true)
     try {
       const params = new URLSearchParams({ page: String(page), pageSize: '10' })
       if (query.trim()) params.set('searchTerm', query.trim())
-      if (statusFilter !== 'all') params.set('permitStatus', statusFilter === 'active' ? 'Active' : 'Expired')
-      const result = await apiRequest<Page<Employee>>(`/Employees?${params}`)
-      setEmployees(result.data)
-      setTotal(result.totalCount)
-      setPageCount(Math.max(result.totalPages, 1))
-    } catch (error) { notify(errorText(error), 'error') }
-    finally { setLoading(false) }
-  }, [page, query, statusFilter, notify])
+      if (registerSection === 'active') {
+        if (statusFilter !== 'all') params.set('permitStatus', statusFilter === 'active' ? 'Active' : 'Expired')
+        const result = await apiRequest<Page<Employee>>(`/Employees?${params}`)
+        if (requestId !== loadRequestId.current) return
+        setEmployees(result.data)
+        setTotal(result.totalCount)
+        setPageCount(Math.max(result.totalPages, 1))
+      } else {
+        const result = await apiRequest<Page<ArchivedEmployee>>(`/Employees/archived?${params}`)
+        if (requestId !== loadRequestId.current) return
+        setArchivedEmployees(result.data)
+        setTotal(result.totalCount)
+        setPageCount(Math.max(result.totalPages, 1))
+      }
+    } catch (error) {
+      if (requestId === loadRequestId.current) notify(errorText(error), 'error')
+    } finally {
+      if (requestId === loadRequestId.current) setLoading(false)
+    }
+  }, [page, query, statusFilter, registerSection, notify])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void load()
+    return () => { loadRequestId.current += 1 }
+  }, [load])
   useEffect(() => {
     const timer = window.setTimeout(() => { setPage(1); setQuery(search) }, 300)
     return () => window.clearTimeout(timer)
   }, [search])
 
-  const paginationSummary = `Showing ${employees.length ? (page - 1) * 10 + 1 : 0}–${Math.min(page * 10, total)} of ${total}`
+  const currentPageCount = registerSection === 'active' ? employees.length : archivedEmployees.length
+  const paginationSummary = `Showing ${currentPageCount ? (page - 1) * 10 + 1 : 0}–${Math.min(page * 10, total)} of ${total}`
 
   const saveEmployee = async (values: EmployeeFormValue) => {
     setSaving(true)
@@ -359,19 +380,48 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
     }
   }
 
+  const unarchiveEmployee = async (employee: ArchivedEmployee) => {
+    const confirmed = window.confirm(
+      `Restore ${employee.fullName} (${employee.employeeId}) to the active employee register?`,
+    )
+    if (!confirmed) return
+
+    setUnarchivingId(employee.id)
+    try {
+      await apiRequest<void>(`/Employees/${employee.id}/unarchive`, { method: 'POST' })
+      notify(`Employee ${employee.employeeId} restored to the active register.`)
+      if (archivedEmployees.length === 1 && page > 1) setPage(current => current - 1)
+      else await load()
+    } catch (error) {
+      notify(errorText(error), 'error')
+    } finally {
+      setUnarchivingId(null)
+    }
+  }
+
   const exportEmployees = async () => {
     try { await downloadFile('/Employees/export', `Employees_${new Date().toISOString().slice(0, 10)}.xlsx`); notify('Excel export downloaded.') }
     catch (error) { notify(errorText(error), 'error') }
   }
 
   return <>
-    <PageHeading eyebrow="PEOPLE DIRECTORY" title="Employee register" description="Manage employee details and keep permit information up to date." action={<><button className="button button-secondary" onClick={exportEmployees}><span>↓</span> Export Excel</button><button className="button button-primary" onClick={() => setDialog('create')}><span>＋</span> Add employee</button></>} />
+    <PageHeading eyebrow="PEOPLE DIRECTORY" title={registerSection === 'active' ? 'Employee register' : 'Archived employees'} description={registerSection === 'active' ? 'Manage employee details and keep permit information up to date.' : 'Review archived employee records and restore them when needed.'} action={registerSection === 'active' && <><button className="button button-secondary" onClick={exportEmployees}><span>↓</span> Export Excel</button><button className="button button-primary" onClick={() => setDialog('create')}><span>＋</span> Add employee</button></>} />
     <section className="surface register-panel">
-      <div className="toolbar"><div><strong>{total.toLocaleString()} employees</strong><span className="toolbar-sub"> · Employee IDs are assigned automatically</span></div><div className="toolbar-controls">
-        <label className="permit-status-filter"><span>Permit Status</span><select value={statusFilter} onChange={event => { setPage(1); setStatusFilter(event.target.value as typeof statusFilter) }} aria-label="Permit Status"><option value="all">All</option><option value="active">Active</option><option value="expired">Expired</option></select></label>
-        <label className="search-box"><span>⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search employees…" aria-label="Search employees" /><kbd>⌘ K</kbd></label>
+      <div className="filter-tabs register-tabs" role="tablist" aria-label="Employee records">
+        <button type="button" role="tab" aria-selected={registerSection === 'active'} className={registerSection === 'active' ? 'active' : ''} onClick={() => { setPage(1); setRegisterSection('active') }}>Active employees</button>
+        <button type="button" role="tab" aria-selected={registerSection === 'archived'} className={registerSection === 'archived' ? 'active' : ''} onClick={() => { setPage(1); setRegisterSection('archived') }}>Archived employees</button>
+      </div>
+      <div className="toolbar"><div><strong>{total.toLocaleString()} {registerSection === 'archived' ? 'archived ' : ''}employees</strong>{registerSection === 'active' && <span className="toolbar-sub"> · Employee IDs are assigned automatically</span>}</div><div className="toolbar-controls">
+        {registerSection === 'active' && <label className="permit-status-filter"><span>Permit Status</span><select value={statusFilter} onChange={event => { setPage(1); setStatusFilter(event.target.value as typeof statusFilter) }} aria-label="Permit Status"><option value="all">All</option><option value="active">Active</option><option value="expired">Expired</option></select></label>}
+        <label className="search-box"><span>⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder={registerSection === 'archived' ? 'Search archived employees…' : 'Search employees…'} aria-label={registerSection === 'archived' ? 'Search archived employees' : 'Search employees'} /><kbd>⌘ K</kbd></label>
       </div></div>
-      {loading ? <Loading /> : employees.length ? <EmployeeTable employees={employees} onEdit={employee => setDialog(employee)} onArchive={archiveEmployee} archivingId={archivingId} /> : <EmptyState title="No employees found" description={statusFilter !== 'all' ? `No ${statusFilter} employees match${query ? ' your search.' : '.'}` : query ? 'Try another search term.' : 'Add an employee to begin building the register.'} action={!query && statusFilter === 'all' && <button className="button button-primary" onClick={() => setDialog('create')}>Add employee</button>} />}
+      {loading ? <Loading /> : registerSection === 'active'
+        ? employees.length
+          ? <EmployeeTable employees={employees} onEdit={employee => setDialog(employee)} onArchive={archiveEmployee} archivingId={archivingId} />
+          : <EmptyState title="No employees found" description={statusFilter !== 'all' ? `No ${statusFilter} employees match${query ? ' your search.' : '.'}` : query ? 'Try another search term.' : 'Add an employee to begin building the register.'} action={!query && statusFilter === 'all' && <button className="button button-primary" onClick={() => setDialog('create')}>Add employee</button>} />
+        : archivedEmployees.length
+          ? <ArchivedEmployeeTable employees={archivedEmployees} onUnarchive={unarchiveEmployee} unarchivingId={unarchivingId} />
+          : <EmptyState title="No archived employees" description={query ? 'Try another search term.' : 'Archived employee records will appear here.'} />}
       <div className="table-footer"><span>{paginationSummary}</span><div className="pagination"><button aria-label="Previous page" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>←</button><span>Page <strong>{page}</strong> of {pageCount}</span><button aria-label="Next page" disabled={page >= pageCount || loading} onClick={() => setPage(page + 1)}>→</button></div></div>
     </section>
     {dialog && <EmployeeDialog employee={dialog === 'create' ? null : dialog} saving={saving} onClose={() => setDialog(null)} onSave={saveEmployee} />}
@@ -392,6 +442,21 @@ function EmployeeTable({ employees, onEdit, onArchive, archivingId = null }: { e
         {onEdit && <button className="button button-secondary button-small" onClick={() => onEdit(employee)}>Edit</button>}
         {onArchive && <button className="button button-secondary button-small archive-action" onClick={() => void onArchive(employee)} disabled={archivingId !== null} aria-label={`Archive ${employee.fullName}`}>{archivingId === employee.id ? 'Archiving…' : 'Archive'}</button>}
       </div></td>}
+    </tr>)}
+  </tbody></table></div>
+}
+
+function ArchivedEmployeeTable({ employees, onUnarchive, unarchivingId }: { employees: ArchivedEmployee[]; onUnarchive: (employee: ArchivedEmployee) => void; unarchivingId: string | null }) {
+  return <div className="table-scroll"><table className="data-table"><thead><tr><th>EMPLOYEE</th><th>PERMIT TYPE</th><th>EXPIRY DATE</th><th>SUBSIDIARY</th><th>STATUS</th><th>ARCHIVED AT</th><th>ARCHIVED BY</th><th /></tr></thead><tbody>
+    {employees.map(employee => <tr key={employee.id}>
+      <td><div className="employee-cell"><span className="avatar avatar-small">{initials(employee.fullName)}</span><span><strong>{employee.fullName}</strong><small>{employee.employeeId}</small></span></div></td>
+      <td>{label(employee.permitType)}</td>
+      <td>{employee.permitExpiryDate ? formatDate(employee.permitExpiryDate) : <span className="muted">Not set</span>}</td>
+      <td>{label(employee.subsidiary)}</td>
+      <td><StatusBadge status={employee.permitStatus} /></td>
+      <td>{formatDateTime(employee.archivedAt)}</td>
+      <td>{employee.archivedByName}</td>
+      <td><button className="button button-secondary button-small" onClick={() => onUnarchive(employee)} disabled={unarchivingId !== null}>{unarchivingId === employee.id ? 'Restoring…' : 'Unarchive'}</button></td>
     </tr>)}
   </tbody></table></div>
 }
@@ -593,7 +658,7 @@ function NotificationsPage({ isAdmin, unread, notify, onUnreadChange }: { isAdmi
 
   return <>
     <PageHeading eyebrow="INBOX" title="Notifications" description="System alerts and upcoming permit reminders for your account." action={<>{isAdmin && <button className="button button-primary" onClick={() => void runScan()} disabled={scanning}>{scanning ? 'Scanning…' : 'Run reminder scan now'}</button>}<button className="button button-secondary" onClick={markAll} disabled={loading || unread === 0}>Mark all read</button></>} />
-    {scanResult && <div className="access-info surface"><div className="access-info-icon">✓</div><p><strong>Scan completed for {scanResult.processingDateUtc}</strong><br />{scanResult.employeesMatched} employees matched the 60, 30 or 14 day windows · {scanResult.notificationsCreated} new in-app alerts · {scanResult.emailAttempts} email attempts · {scanResult.emailsSent} sent · {scanResult.emailFailures} failed. Previously sent reminders were skipped.</p></div>}
+    {scanResult && <div className="access-info surface"><div className="access-info-icon">✓</div><p><strong>Scan completed for {scanResult.processingDateUtc}</strong><br />{scanResult.employeesMatched} employees matched the 60, 30 or 14 day windows or had already expired · {scanResult.notificationsCreated} new in-app alerts · {scanResult.emailAttempts} email attempts · {scanResult.emailsSent} sent · {scanResult.emailFailures} failed. Previously sent email notifications were skipped.</p></div>}
     <section className="surface notifications-panel"><div className="filter-tabs"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All notifications</button><button className={filter === 'unread' ? 'active' : ''} onClick={() => setFilter('unread')}>Unread</button></div>
       {loading ? <Loading /> : items.length === 0 ? <EmptyState title={filter === 'unread' ? 'You’re all caught up' : 'No notifications yet'} description={filter === 'unread' ? 'New alerts will show here when they need your attention.' : 'System alerts and permit reminders will appear here.'} /> : <div className="notification-list">{items.map(item => <article className={`notification-item ${item.readAt ? 'read' : 'unread'}`} key={item.id}><span className={`notification-type-icon ${item.type === 'SyncFailure' ? 'notify-danger' : 'notify-calendar'}`}>{item.type === 'SyncFailure' ? '!' : '◷'}</span><div className="notification-body"><div className="notification-title-row"><strong>{item.title}</strong>{!item.readAt && <span className="unread-dot" />}</div><p>{item.message}</p><small>{formatDateTime(item.createdAt)}</small></div><button className="text-button notification-toggle" onClick={() => void setRead(item, !item.readAt)}>{item.readAt ? 'Mark unread' : 'Mark read'}</button></article>)}</div>}
     </section>

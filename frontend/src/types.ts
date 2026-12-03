@@ -42,6 +42,11 @@ export type Employee = {
   updatedByUserId: string | null
 }
 
+export type ArchivedEmployee = Employee & {
+  archivedAt: string
+  archivedByName: string
+}
+
 export type Page<T> = { data: T[]; page: number; pageSize: number; totalCount: number; totalPages: number }
 export type EmployeeDashboardSummary = {
   totalEmployees: number

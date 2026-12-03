@@ -172,6 +172,15 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
                 cancellationToken);
     }
 
+    public Task<Employee?> GetByIdIncludingArchivedAsync(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        return context.Employees
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(employee => employee.Id == id, cancellationToken);
+    }
+
     public Task<List<Employee>> GetAllAsync(
         CancellationToken cancellationToken)
     {
@@ -236,6 +245,73 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
             .Skip((pageNumber - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(cancellationToken);
+
+        return (employees, totalCount);
+    }
+
+    public async Task<(List<ArchivedEmployeeDto> Employees, int TotalCount)> GetArchivedPagedAsync(
+        int pageNumber,
+        int pageSize,
+        string? searchTerm,
+        DateOnly today,
+        CancellationToken cancellationToken)
+    {
+        var query = context.Employees
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(employee => employee.ArchivedAt != null);
+
+        if (!string.IsNullOrWhiteSpace(searchTerm))
+        {
+            var search = searchTerm.Trim();
+            query = query.Where(employee =>
+                EF.Functions.ILike(employee.FullName, $"%{search}%"));
+        }
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var rows = await (
+                from employee in query
+                join user in context.Users.AsNoTracking()
+                    on employee.ArchivedByUserId equals user.Id into users
+                from user in users.DefaultIfEmpty()
+                orderby employee.FullName, employee.Id
+                select new { Employee = employee, User = user })
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+
+        var employees = rows.Select(row =>
+        {
+            var employee = row.Employee;
+            var user = row.User;
+            var archivedByName = user is null
+                ? "Unknown user"
+                : !string.IsNullOrWhiteSpace(user.FullName)
+                    ? user.FullName
+                    : !string.IsNullOrWhiteSpace(user.Email)
+                        ? user.Email
+                        : user.UserName ?? "Unknown user";
+
+            return new ArchivedEmployeeDto
+            {
+                Id = employee.Id,
+                EmployeeId = employee.EmployeeId,
+                FullName = employee.FullName,
+                Sex = employee.Sex,
+                PermitType = employee.PermitType,
+                PermitExpiryDate = employee.PermitExpiryDate,
+                PermitStatus = PermitStatusResolver.Resolve(employee.PermitExpiryDate, today),
+                Subsidiary = employee.Subsidiary,
+                RenewalDecision = employee.RenewalDecision,
+                Qualifications = employee.Qualifications,
+                CreatedByUserId = employee.CreatedByUserId,
+                CreatedAt = employee.CreatedAt,
+                UpdatedAt = employee.UpdatedAt,
+                UpdatedByUserId = employee.UpdatedByUserId,
+                ArchivedAt = employee.ArchivedAt!.Value,
+                ArchivedByName = archivedByName
+            };
+        }).ToList();
 
         return (employees, totalCount);
     }

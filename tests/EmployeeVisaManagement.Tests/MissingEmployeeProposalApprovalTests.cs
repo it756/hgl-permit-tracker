@@ -85,6 +85,9 @@ public sealed class MissingEmployeeProposalApprovalTests
         public Task<Employee?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
             Task.FromResult(id == employee.Id ? employee : null);
 
+        public Task<Employee?> GetByIdIncludingArchivedAsync(Guid id, CancellationToken cancellationToken) =>
+            Task.FromResult(id == employee.Id ? employee : null);
+
         public Task<long> GetNextEmployeeIdNumberAsync(CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
@@ -113,6 +116,14 @@ public sealed class MissingEmployeeProposalApprovalTests
             int pageSize,
             string? searchTerm,
             PermitStatus? permitStatus,
+            DateOnly today,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<(List<ArchivedEmployeeDto> Employees, int TotalCount)> GetArchivedPagedAsync(
+            int pageNumber,
+            int pageSize,
+            string? searchTerm,
             DateOnly today,
             CancellationToken cancellationToken) =>
             throw new NotSupportedException();
