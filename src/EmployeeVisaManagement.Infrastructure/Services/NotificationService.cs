@@ -445,6 +445,6 @@ public sealed class NotificationService(
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             throw new InvalidOperationException("EmailSettings:WebsiteUrl must be an absolute HTTP or HTTPS URL.");
 
-        return route is null ? configuredUrl : $"{configuredUrl}/#{route}";
+        return route is null ? configuredUrl : $"{configuredUrl}/{route.TrimStart('/')}";
     }
 }

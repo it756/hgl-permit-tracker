@@ -14,7 +14,7 @@ Before deploying outside Development:
 
 Use one API instance unless all instances share the same persistent key ring.
 
-The configured `EmailSettings:WebsiteUrl` must point to the frontend. Reset links use the `#reset-password` route, so the token and email remain in the browser fragment rather than being sent in the initial page request.
+The configured `EmailSettings:WebsiteUrl` must point to the frontend. Reset links use `/reset-password?email=...&token=...`; the frontend removes these query parameters from browser history after reading them.
 
 ## API requests
 

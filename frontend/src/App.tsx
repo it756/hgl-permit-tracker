@@ -7,15 +7,36 @@ import './App.css'
 
 type ToastMessage = { tone: 'success' | 'error'; text: string }
 type View = 'overview' | 'employees' | 'sheet' | 'notifications' | 'audit' | 'users'
+type Route = View | 'root' | 'auth' | 'reset-password' | 'not-found'
 const viewIds: readonly string[] = ['overview', 'employees', 'sheet', 'notifications', 'audit', 'users']
 let loginEmailInMemory = ''
 
 type PasswordResetLink = { email: string; token: string }
 
-function passwordResetFromHash(hash: string): PasswordResetLink | null {
-  if (!/^#\/?reset-password(?:\?|$)/i.test(hash)) return null
-  const query = hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : ''
-  const parameters = new URLSearchParams(query)
+function normalizePath(pathname: string): string {
+  const normalized = pathname.replace(/\/+$/, '')
+  return normalized || '/'
+}
+
+function routeFromPath(pathname: string): Route {
+  const normalized = normalizePath(pathname)
+  if (normalized === '/') return 'root'
+  if (normalized === '/auth') return 'auth'
+  if (normalized === '/reset-password') return 'reset-password'
+  const view = normalized.slice(1)
+  return isView(view) ? view : 'not-found'
+}
+
+function pathForRoute(route: Route, currentPath: string): string {
+  if (route === 'root') return '/'
+  if (route === 'auth') return '/auth'
+  if (route === 'reset-password') return '/reset-password'
+  if (isView(route)) return `/${route}`
+  return normalizePath(currentPath)
+}
+
+function passwordResetFromSearch(search: string): PasswordResetLink {
+  const parameters = new URLSearchParams(search)
   return {
     email: parameters.get('email') ?? '',
     token: parameters.get('token') ?? '',
@@ -26,12 +47,6 @@ function isView(value: string): value is View {
   return viewIds.includes(value)
 }
 
-function viewFromHash(hash: string, isAdmin: boolean): View {
-  const requested = hash.replace(/^#\/?/, '')
-  if (!isView(requested) || (!isAdmin && (requested === 'audit' || requested === 'users'))) return 'overview'
-  return requested
-}
-
 function errorText(error: unknown): string {
   if (error instanceof ApiError) return [error.message, ...error.details].filter(Boolean).join(' ')
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
@@ -39,62 +54,175 @@ function errorText(error: unknown): string {
 
 function App() {
   const [user, setUser] = useState<User | null>(null)
-  const [resetLink, setResetLink] = useState(() => passwordResetFromHash(window.location.hash))
-  const [loading, setLoading] = useState(() => passwordResetFromHash(window.location.hash) === null)
+  const [route, setRoute] = useState<Route>(() => routeFromPath(window.location.pathname))
+  const [resetLink, setResetLink] = useState(() =>
+    routeFromPath(window.location.pathname) === 'reset-password'
+      ? passwordResetFromSearch(window.location.search)
+      : null)
+  const [loading, setLoading] = useState(() =>
+    routeFromPath(window.location.pathname) !== 'reset-password')
   const [toast, setToast] = useState<ToastMessage | null>(null)
+  const sessionRestoreStarted = useRef(false)
 
   const notify = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
     setToast({ text, tone })
     window.setTimeout(() => setToast(null), 4200)
   }, [])
 
+  const navigateToPath = useCallback((path: string, replace = false) => {
+    const targetPath = normalizePath(path)
+    const samePath = normalizePath(window.location.pathname) === targetPath
+    if (replace || samePath)
+      window.history.replaceState(window.history.state, '', targetPath)
+    else
+      window.history.pushState(window.history.state, '', targetPath)
+
+    const nextRoute = routeFromPath(targetPath)
+    setRoute(nextRoute)
+    if (nextRoute !== 'reset-password') setResetLink(null)
+  }, [])
+
+  const navigateToView = useCallback(
+    (view: View, replace = false) => navigateToPath(`/${view}`, replace),
+    [navigateToPath],
+  )
+
   useEffect(() => {
-    if (resetLink) return
-    let active = true
+    const canonicalPath = pathForRoute(route, window.location.pathname)
+    const canonicalSearch = route === 'reset-password' ? '' : window.location.search
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${canonicalPath}${canonicalSearch}`,
+    )
+
+    if (route === 'reset-password') {
+      if (!sessionRestoreStarted.current) setLoading(false)
+      return
+    }
+    if (sessionRestoreStarted.current) return
+
+    sessionRestoreStarted.current = true
+    setLoading(true)
     resumeSession()
-      .then(session => { if (active && session) setUser(session.user) })
-      .finally(() => { if (active) setLoading(false) })
+      .then(session => { if (session) setUser(session.user) })
+      .finally(() => setLoading(false))
+  }, [route])
+
+  useEffect(() => {
     const onExpired = () => { setUser(null); notify('Your session ended. Please sign in again.', 'error') }
     window.addEventListener('session-expired', onExpired)
-    return () => { active = false; window.removeEventListener('session-expired', onExpired) }
-  }, [notify, resetLink])
+    return () => window.removeEventListener('session-expired', onExpired)
+  }, [notify])
+
+  useEffect(() => {
+    const onPopState = () => {
+      const nextRoute = routeFromPath(window.location.pathname)
+      const nextPath = pathForRoute(nextRoute, window.location.pathname)
+      setRoute(nextRoute)
+      if (nextRoute === 'reset-password') {
+        setResetLink(passwordResetFromSearch(window.location.search))
+        window.history.replaceState(window.history.state, '', nextPath)
+      } else {
+        setResetLink(null)
+        window.history.replaceState(
+          window.history.state,
+          '',
+          `${nextPath}${window.location.search}`,
+        )
+      }
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  useEffect(() => {
+    if (loading) return
+
+    let redirectPath: string | null = null
+    if (route === 'root') {
+      redirectPath = user ? '/overview' : '/auth'
+    } else if (route === 'auth' && user) {
+      redirectPath = '/overview'
+    } else if (isView(route)) {
+      if (!user) redirectPath = '/auth'
+      else if ((route === 'audit' || route === 'users') && !user.roles.includes('Admin HR'))
+        redirectPath = '/overview'
+    }
+
+    if (redirectPath) navigateToPath(redirectPath, true)
+  }, [loading, navigateToPath, route, user])
 
   const handleLogin = (session: LoginResult) => {
     setAccessToken(session.accessToken)
     setUser(session.user)
+    navigateToPath('/overview', true)
     notify(`Welcome back, ${session.user.fullName.split(' ')[0]}.`)
   }
 
   const handleLogout = async () => {
     await signOut().catch(() => undefined)
+    setAccessToken(null)
     setUser(null)
+    navigateToPath('/auth', true)
   }
 
-  const clearPasswordResetLink = () => {
+  const cancelPasswordReset = () => {
     setResetLink(null)
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+    navigateToPath('/auth', true)
   }
 
   const handlePasswordResetComplete = () => {
     setAccessToken(null)
     setUser(null)
-    clearPasswordResetLink()
+    setResetLink(null)
+    navigateToPath('/auth', true)
     notify('Your password has been reset. Please sign in.')
   }
 
-  if (resetLink) {
+  if (route === 'reset-password') {
     return <><LoginScreen
-      resetLink={resetLink}
-      onCancelPasswordReset={clearPasswordResetLink}
+      resetLink={resetLink ?? { email: '', token: '' }}
+      onCancelPasswordReset={cancelPasswordReset}
       onPasswordResetComplete={handlePasswordResetComplete}
       onLogin={handleLogin}
       notify={notify}
     /><Toast toast={toast} /></>
   }
+  if (route === 'not-found') {
+    return <NotFoundPage
+      onContinue={() => navigateToPath(user ? '/overview' : '/auth', true)}
+      isAuthenticated={user !== null}
+    />
+  }
   if (loading) return <div className="boot-screen"><div className="brand-mark">H</div><span>Loading your workspace…</span></div>
-  if (!user) return <><LoginScreen onLogin={handleLogin} notify={notify} /><Toast toast={toast} /></>
+  if (route === 'root' ||
+      (route === 'auth' && user !== null) ||
+      (isView(route) && (!user ||
+        ((route === 'audit' || route === 'users') && !user.roles.includes('Admin HR'))))) {
+    return <div className="boot-screen"><div className="brand-mark">H</div><span>Loading your workspace…</span></div>
+  }
 
-  return <Workspace user={user} toast={toast} onLogout={handleLogout} notify={notify} />
+  if (route === 'auth') return <><LoginScreen onLogin={handleLogin} notify={notify} /><Toast toast={toast} /></>
+  if (isView(route) && user) {
+    return <Workspace user={user} view={route} navigate={navigateToView} toast={toast} onLogout={handleLogout} notify={notify} />
+  }
+
+  return <NotFoundPage
+    onContinue={() => navigateToPath(user ? '/overview' : '/auth', true)}
+    isAuthenticated={user !== null}
+  />
+}
+
+function NotFoundPage({ onContinue, isAuthenticated }: { onContinue: () => void; isAuthenticated: boolean }) {
+  return <main className="boot-screen">
+    <div className="brand-mark">H</div>
+    <strong>Page not found</strong>
+    <span>The address does not match an available page.</span>
+    <button className="button button-primary" onClick={onContinue}>
+      {isAuthenticated ? 'Go to Overview' : 'Go to Sign in'}
+    </button>
+  </main>
 }
 
 function LoginScreen({
@@ -242,30 +370,23 @@ function Brand() {
   return <div className="brand"><span className="brand-mark">H</span><span className="brand-copy"><strong>HARVEST</strong><small>PEOPLE SYSTEMS</small></span></div>
 }
 
-function Workspace({ user, toast, onLogout, notify }: { user: User; toast: ToastMessage | null; onLogout: () => void; notify: (text: string, tone?: ToastMessage['tone']) => void }) {
+function Workspace({
+  user,
+  view,
+  navigate,
+  toast,
+  onLogout,
+  notify,
+}: {
+  user: User
+  view: View
+  navigate: (view: View) => void
+  toast: ToastMessage | null
+  onLogout: () => void
+  notify: (text: string, tone?: ToastMessage['tone']) => void
+}) {
   const isAdmin = user.roles.includes('Admin HR')
-  const [view, setViewState] = useState<View>(() => viewFromHash(window.location.hash, isAdmin))
   const [unread, setUnread] = useState(0)
-  const setView = useCallback((next: View) => {
-    const target = !isAdmin && (next === 'audit' || next === 'users') ? 'overview' : next
-    setViewState(target)
-    if (window.location.hash !== `#${target}`) window.history.pushState(null, '', `#${target}`)
-  }, [isAdmin])
-
-  useEffect(() => {
-    const syncViewFromLocation = () => {
-      const next = viewFromHash(window.location.hash, isAdmin)
-      setViewState(next)
-      if (window.location.hash !== `#${next}`) window.history.replaceState(null, '', `#${next}`)
-    }
-    syncViewFromLocation()
-    window.addEventListener('popstate', syncViewFromLocation)
-    window.addEventListener('hashchange', syncViewFromLocation)
-    return () => {
-      window.removeEventListener('popstate', syncViewFromLocation)
-      window.removeEventListener('hashchange', syncViewFromLocation)
-    }
-  }, [isAdmin])
 
   const nav: { id: View; label: string; icon: string; admin?: boolean }[] = [
     { id: 'overview', label: 'Overview', icon: '▦' },
@@ -282,7 +403,7 @@ function Workspace({ user, toast, onLogout, notify }: { user: User; toast: Toast
       <div className="sidebar-brand"><Brand /></div>
       <div className="sidebar-section-label">WORKSPACE</div>
       <nav className="main-nav" aria-label="Main navigation">
-        {nav.filter(item => !item.admin || isAdmin).map(item => <button key={item.id} className={`nav-item ${view === item.id ? 'selected' : ''}`} onClick={() => setView(item.id)}>
+        {nav.filter(item => !item.admin || isAdmin).map(item => <button key={item.id} className={`nav-item ${view === item.id ? 'selected' : ''}`} onClick={() => navigate(item.id)}>
           <span className="nav-icon">{item.icon}</span><span>{item.label}</span>
           {item.id === 'notifications' && unread > 0 && <span className="nav-count">{unread > 9 ? '9+' : unread}</span>}
           {item.id === 'users' && <span className="admin-tag">ADMIN</span>}
@@ -298,14 +419,14 @@ function Workspace({ user, toast, onLogout, notify }: { user: User; toast: Toast
         <div className="mobile-brand"><Brand /></div>
         <div className="breadcrumb"><span>Workspace</span><b>/</b><strong>{title}</strong></div>
         <div className="topbar-actions">
-          <button className="icon-button notification-shortcut" aria-label="Open notifications" onClick={() => setView('notifications')}><span>♧</span>{unread > 0 && <i />}</button>
+          <button className="icon-button notification-shortcut" aria-label="Open notifications" onClick={() => navigate('notifications')}><span>♧</span>{unread > 0 && <i />}</button>
           <div className="topbar-divider" />
           <div className="user-chip"><span className="avatar">{user.initials || user.fullName.slice(0, 1)}</span><span className="user-chip-copy"><strong>{user.fullName}</strong><small>{isAdmin ? user.isPrimaryAdminHr ? 'Primary Admin HR' : 'Admin HR' : 'HR'}</small></span></div>
           <button className="logout-button" onClick={onLogout} title="Sign out" aria-label="Sign out">↗</button>
         </div>
       </header>
       <main className="content-area">
-        {view === 'overview' && <Overview user={user} unread={unread} onUnreadChange={setUnread} navigate={setView} notify={notify} />}
+        {view === 'overview' && <Overview user={user} unread={unread} onUnreadChange={setUnread} navigate={navigate} notify={notify} />}
         {view === 'employees' && <EmployeesPage notify={notify} />}
         {view === 'sheet' && <SheetPage isAdmin={isAdmin} notify={notify} />}
         {view === 'notifications' && <NotificationsPage isAdmin={isAdmin} unread={unread} notify={notify} onUnreadChange={setUnread} />}
