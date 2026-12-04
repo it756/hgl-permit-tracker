@@ -1,6 +1,6 @@
 # Password reset deployment setup
 
-The API uses ASP.NET Core Data Protection tokens for password reset. Reset links expire after one hour, are sent only to approved accounts, and are single-use. The forgot-password endpoint always returns the same response whether or not an eligible account exists.
+The API uses ASP.NET Core Data Protection tokens for password reset. Reset links expire after 15 minutes, are sent only to approved accounts, and are single-use. The forgot-password endpoint always returns the same response whether or not an eligible account exists.
 
 ## Production key storage
 

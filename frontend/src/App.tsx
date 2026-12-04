@@ -349,7 +349,7 @@ function LoginScreen({
           <button className="button button-primary button-wide" disabled={submitting || resetLinkIsIncomplete}>{submitting ? 'Please wait…' : registering ? 'Create account' : mode === 'forgot' ? 'Send reset instructions' : resetting ? 'Reset password' : 'Sign in'}<span aria-hidden="true">↗</span></button>
         </form>
         {mode === 'login' && <>
-          <div className="auth-switch">Forgot your password? <button type="button" onClick={() => { setMode('forgot'); setError(''); setSuccessMessage('') }}>Reset it</button></div>
+          <div className="auth-switch">Forgot your password? <button type="button" onClick={() => { setMode('forgot'); setError(''); setSuccessMessage('') }}>Reset password</button></div>
           <div className="auth-switch">New to the system? <button type="button" onClick={() => { setMode('register'); setError('') }}>Create an HR account</button></div>
         </>}
         {mode === 'register' && <div className="auth-switch">Already have an account? <button type="button" onClick={() => { setMode('login'); setError('') }}>Sign in</button></div>}

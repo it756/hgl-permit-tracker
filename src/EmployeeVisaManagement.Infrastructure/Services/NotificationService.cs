@@ -412,10 +412,18 @@ public sealed class NotificationService(
             <!doctype html>
             <html><body style="font-family:Arial,sans-serif;color:#222;line-height:1.5">
             <p>Hello {WebUtility.HtmlEncode(recipientName)},</p>
-            <p>We received a request to reset your Employee Visa Management password. This link expires in one hour and can only be used once.</p>
-            <p><a href="{websiteUrl}">Reset your password</a></p>
-            <p>If you did not request a password reset, you can ignore this email.</p>
-            <p>Kind regards,<br>Employee Visa Management System</p>
+            <p>We received a request to reset the password associated with your Employee Visa Management account.</p>
+            <p>To choose a new password, click the link below:</p>
+            <p><a href="{websiteUrl}" style="display:inline-block;padding:12px 20px;background-color:#1b4c50;color:#ffffff;text-decoration:none;border-radius:4px;font-weight:bold">Reset My Password</a></p>
+            <p>This password-reset link:</p>
+            <ul>
+              <li>Expires after <strong>15 minutes</strong>.</li>
+              <li>Can only be used once.</li>
+              <li>Should not be shared with anyone.</li>
+            </ul>
+            <p>If you did not request a password reset, you can safely ignore this email. Your existing password will remain unchanged.</p>
+            <p>Regards,<br>Employee Visa Management System</p>
+            <p><em>This is an automated notification. Please do not reply to this message.</em></p>
             </body></html>
             """;
     }
