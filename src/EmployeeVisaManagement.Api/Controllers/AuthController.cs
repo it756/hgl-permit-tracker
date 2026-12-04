@@ -2,8 +2,11 @@ using EmployeeVisaManagement.Application.DTOs;
 using EmployeeVisaManagement.Application.Features.Auth.Commands.AuthRefreshToken;
 using EmployeeVisaManagement.Application.Features.Auth.Commands.LoginUser;
 using EmployeeVisaManagement.Application.Features.Auth.Commands.LogoutUser;
+using EmployeeVisaManagement.Application.Features.Auth.Commands.RequestPasswordReset;
 using EmployeeVisaManagement.Application.Features.Auth.Commands.RegisterUser;
+using EmployeeVisaManagement.Application.Features.Auth.Commands.ResetPassword;
 using EmployeeVisaManagement.Application.Features.Auth.Queries.GetUserInfo;
+using EmployeeVisaManagement.Api.Models.Auth;
 using EmployeeVisaManagement.Shared.Responses;
 using EmployeeVisaManagement.Shared;
 using MediatR;
@@ -122,6 +125,48 @@ public class AuthController(IMediator mediator, IWebHostEnvironment environment)
                 true,
                 "Logout Successful"));
     }
+
+    /// <summary>Requests a password-reset email without disclosing whether the email is registered.</summary>
+    [HttpPost("forgot-password")]
+    [AllowAnonymous]
+    [EnableRateLimiting("PublicAuthPolicy")]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ForgotPassword(
+        [FromBody] ForgotPasswordRequest request,
+        CancellationToken cancellationToken)
+    {
+        await mediator.Send(new RequestPasswordResetCommand(request.Email), cancellationToken);
+
+        return Ok(ApiResponse<bool>.Success(
+            true,
+            "Password reset instructions will be sent to the provided email address."));
+    }
+
+    /// <summary>Sets a new password using a valid, unexpired reset token.</summary>
+    [HttpPost("reset-password")]
+    [AllowAnonymous]
+    [EnableRateLimiting("PublicAuthPolicy")]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ResetPassword(
+        [FromBody] ResetPasswordRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await mediator.Send(
+            new ResetPasswordCommand(request.Email, request.Token, request.NewPassword),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return BadRequest(ApiResponse<bool>.Failure(
+                "Password reset failed.",
+                result.Errors));
+        }
+
+        Response.Cookies.Delete("refreshToken", CreateRefreshTokenCookieOptions());
+        return Ok(ApiResponse<bool>.Success(true, "Password reset successfully. Please sign in."));
+    }
+
     [Authorize]
     [HttpGet("me")]
     public async Task<IActionResult> GetUserInfo(

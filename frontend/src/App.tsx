@@ -10,6 +10,18 @@ type View = 'overview' | 'employees' | 'sheet' | 'notifications' | 'audit' | 'us
 const viewIds: readonly string[] = ['overview', 'employees', 'sheet', 'notifications', 'audit', 'users']
 let loginEmailInMemory = ''
 
+type PasswordResetLink = { email: string; token: string }
+
+function passwordResetFromHash(hash: string): PasswordResetLink | null {
+  if (!/^#\/?reset-password(?:\?|$)/i.test(hash)) return null
+  const query = hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : ''
+  const parameters = new URLSearchParams(query)
+  return {
+    email: parameters.get('email') ?? '',
+    token: parameters.get('token') ?? '',
+  }
+}
+
 function isView(value: string): value is View {
   return viewIds.includes(value)
 }
@@ -27,7 +39,8 @@ function errorText(error: unknown): string {
 
 function App() {
   const [user, setUser] = useState<User | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [resetLink, setResetLink] = useState(() => passwordResetFromHash(window.location.hash))
+  const [loading, setLoading] = useState(() => passwordResetFromHash(window.location.hash) === null)
   const [toast, setToast] = useState<ToastMessage | null>(null)
 
   const notify = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
@@ -36,6 +49,7 @@ function App() {
   }, [])
 
   useEffect(() => {
+    if (resetLink) return
     let active = true
     resumeSession()
       .then(session => { if (active && session) setUser(session.user) })
@@ -43,7 +57,7 @@ function App() {
     const onExpired = () => { setUser(null); notify('Your session ended. Please sign in again.', 'error') }
     window.addEventListener('session-expired', onExpired)
     return () => { active = false; window.removeEventListener('session-expired', onExpired) }
-  }, [notify])
+  }, [notify, resetLink])
 
   const handleLogin = (session: LoginResult) => {
     setAccessToken(session.accessToken)
@@ -56,32 +70,100 @@ function App() {
     setUser(null)
   }
 
+  const clearPasswordResetLink = () => {
+    setResetLink(null)
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+  }
+
+  const handlePasswordResetComplete = () => {
+    setAccessToken(null)
+    setUser(null)
+    clearPasswordResetLink()
+    notify('Your password has been reset. Please sign in.')
+  }
+
+  if (resetLink) {
+    return <><LoginScreen
+      resetLink={resetLink}
+      onCancelPasswordReset={clearPasswordResetLink}
+      onPasswordResetComplete={handlePasswordResetComplete}
+      onLogin={handleLogin}
+      notify={notify}
+    /><Toast toast={toast} /></>
+  }
   if (loading) return <div className="boot-screen"><div className="brand-mark">H</div><span>Loading your workspace…</span></div>
   if (!user) return <><LoginScreen onLogin={handleLogin} notify={notify} /><Toast toast={toast} /></>
 
   return <Workspace user={user} toast={toast} onLogout={handleLogout} notify={notify} />
 }
 
-function LoginScreen({ onLogin, notify }: { onLogin: (session: LoginResult) => void; notify: (text: string, tone?: ToastMessage['tone']) => void }) {
-  const [registering, setRegistering] = useState(false)
+function LoginScreen({
+  onLogin,
+  notify,
+  resetLink = null,
+  onCancelPasswordReset,
+  onPasswordResetComplete,
+}: {
+  onLogin: (session: LoginResult) => void
+  notify: (text: string, tone?: ToastMessage['tone']) => void
+  resetLink?: PasswordResetLink | null
+  onCancelPasswordReset?: () => void
+  onPasswordResetComplete?: () => void
+}) {
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot' | 'reset'>(resetLink ? 'reset' : 'login')
   const [submitting, setSubmitting] = useState(false)
   const [fullName, setFullName] = useState('')
-  const [email, setEmail] = useState(loginEmailInMemory)
+  const [email, setEmail] = useState(resetLink?.email ?? loginEmailInMemory)
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState(
+    resetLink && (!resetLink.email || !resetLink.token)
+      ? 'This password reset link is incomplete. Request a new reset link.'
+      : '',
+  )
+  const [successMessage, setSuccessMessage] = useState('')
+  const registering = mode === 'register'
+  const resetting = mode === 'reset'
+  const resetLinkIsIncomplete = resetting && (!resetLink?.email || !resetLink.token)
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     setError('')
+    setSuccessMessage('')
+    if (resetLinkIsIncomplete) {
+      setError('This password reset link is incomplete. Request a new reset link.')
+      return
+    }
+    if (resetting && password !== confirmPassword) {
+      setError('The passwords do not match.')
+      return
+    }
+
     setSubmitting(true)
     try {
-      if (registering) {
+      if (mode === 'forgot') {
+        await apiRequest<boolean>('/Auth/forgot-password', {
+          method: 'POST',
+          body: JSON.stringify({ email }),
+        }, false)
+        setSuccessMessage('If an approved account matches that email, password reset instructions will be sent.')
+      } else if (resetting) {
+        await apiRequest<boolean>('/Auth/reset-password', {
+          method: 'POST',
+          body: JSON.stringify({
+            email: resetLink!.email,
+            token: resetLink!.token,
+            newPassword: password,
+            confirmPassword,
+          }),
+        }, false)
+        onPasswordResetComplete?.()
+      } else if (registering) {
         await apiRequest<User>('/Auth/register', {
           method: 'POST',
           body: JSON.stringify({ fullName, email, password, confirmPassword }),
         }, false)
-        setRegistering(false)
+        setMode('login')
         setPassword('')
         setConfirmPassword('')
         notify('Your account request was submitted. An Admin HR must approve it before you can sign in.')
@@ -97,6 +179,21 @@ function LoginScreen({ onLogin, notify }: { onLogin: (session: LoginResult) => v
     }
   }
 
+  const title = mode === 'register'
+    ? 'Create your account'
+    : mode === 'forgot'
+      ? 'Forgot your password?'
+      : mode === 'reset'
+        ? 'Choose a new password'
+        : 'Sign in to your workspace'
+  const subheading = mode === 'register'
+    ? 'Use your Harvest Group work email. An Admin HR must approve your account before you can sign in.'
+    : mode === 'forgot'
+      ? 'Enter your work email. If an approved account matches, we will send password reset instructions.'
+      : mode === 'reset'
+        ? 'Choose a new password for your Employee Visa Management account.'
+        : 'Enter your work credentials to continue.'
+
   return <div className="auth-layout">
     <section className="auth-visual">
       <div className="auth-brand"><Brand /></div>
@@ -110,18 +207,30 @@ function LoginScreen({ onLogin, notify }: { onLogin: (session: LoginResult) => v
     <section className="auth-panel">
       <div className="auth-form-wrap">
         <div className="mobile-brand"><Brand /></div>
-        <div className="eyebrow">{registering ? 'GET STARTED' : 'WELCOME BACK'}</div>
-        <h2>{registering ? 'Create your account' : 'Sign in to your workspace'}</h2>
-        <p className="subheading">{registering ? 'Use your Harvest Group work email. An Admin HR must approve your account before you can sign in.' : 'Enter your work credentials to continue.'}</p>
+        <div className="eyebrow">{registering ? 'GET STARTED' : resetting ? 'PASSWORD RESET' : mode === 'forgot' ? 'ACCOUNT RECOVERY' : 'WELCOME BACK'}</div>
+        <h2>{title}</h2>
+        <p className="subheading">{subheading}</p>
         {error && <div className="inline-error" role="alert">{error}</div>}
+        {successMessage && <div className="inline-success" role="status">{successMessage}</div>}
         <form className="form-stack" onSubmit={submit}>
           {registering && <label>Full name<input autoComplete="name" value={fullName} onChange={event => setFullName(event.target.value)} placeholder="Your full name" required /></label>}
-          <label>Work email<input type="email" autoComplete="email" value={email} onChange={event => { setEmail(event.target.value); loginEmailInMemory = event.target.value }} placeholder="name@harvestgl.net" required /></label>
-          <label>Password<input type="password" autoComplete={registering ? 'new-password' : 'current-password'} value={password} onChange={event => setPassword(event.target.value)} placeholder="Enter your password" required minLength={registering ? 8 : undefined} /></label>
-          {registering && <label>Confirm password<input type="password" autoComplete="new-password" value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} placeholder="Re-enter your password" required /></label>}
-          <button className="button button-primary button-wide" disabled={submitting}>{submitting ? 'Please wait…' : registering ? 'Create account' : 'Sign in'}<span aria-hidden="true">↗</span></button>
+          {mode !== 'reset' && <label>Work email<input type="email" autoComplete="email" value={email} onChange={event => { setEmail(event.target.value); loginEmailInMemory = event.target.value }} placeholder="name@harvestgl.net" required /></label>}
+          {resetting && <label>Work email<input type="email" autoComplete="email" value={email} readOnly /></label>}
+          {(mode === 'login' || registering || resetting) && <label>{resetting ? 'New password' : 'Password'}<input type="password" autoComplete={registering || resetting ? 'new-password' : 'current-password'} value={password} onChange={event => setPassword(event.target.value)} placeholder={resetting ? 'Enter a new password' : 'Enter your password'} required minLength={registering || resetting ? 8 : undefined} /></label>}
+          {(registering || resetting) && <label>Confirm password<input type="password" autoComplete="new-password" value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} placeholder="Re-enter your password" required /></label>}
+          <button className="button button-primary button-wide" disabled={submitting || resetLinkIsIncomplete}>{submitting ? 'Please wait…' : registering ? 'Create account' : mode === 'forgot' ? 'Send reset instructions' : resetting ? 'Reset password' : 'Sign in'}<span aria-hidden="true">↗</span></button>
         </form>
-        <div className="auth-switch">{registering ? 'Already have an account?' : 'New to the system?'} <button onClick={() => { setRegistering(!registering); setError('') }}>{registering ? 'Sign in' : 'Create an HR account'}</button></div>
+        {mode === 'login' && <>
+          <div className="auth-switch">Forgot your password? <button type="button" onClick={() => { setMode('forgot'); setError(''); setSuccessMessage('') }}>Reset it</button></div>
+          <div className="auth-switch">New to the system? <button type="button" onClick={() => { setMode('register'); setError('') }}>Create an HR account</button></div>
+        </>}
+        {mode === 'register' && <div className="auth-switch">Already have an account? <button type="button" onClick={() => { setMode('login'); setError('') }}>Sign in</button></div>}
+        {(mode === 'forgot' || resetting) && <div className="auth-switch">Remembered your password? <button type="button" onClick={() => {
+          if (resetting) onCancelPasswordReset?.()
+          else setMode('login')
+          setError('')
+          setSuccessMessage('')
+        }}>Back to sign in</button></div>}
         <div className="auth-note"><span className="lock-icon">▣</span> Your session is protected with secure sign-in.</div>
       </div>
       <div className="auth-copyright">© {new Date().getFullYear()} Harvest Group · Internal use only</div>

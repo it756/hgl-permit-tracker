@@ -22,6 +22,7 @@ using EmployeeVisaManagement.Application.Behaviors;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.DataProtection;
 using MediatR;
 using Serilog;
 using Serilog.Events;
@@ -35,6 +36,21 @@ Log.Logger = new LoggerConfiguration()
 try
 {
 var builder = WebApplication.CreateBuilder(args);
+var dataProtection = builder.Services.AddDataProtection()
+    .SetApplicationName("EmployeeVisaManagement");
+var keyRingPath = builder.Configuration["DataProtection:KeyRingPath"];
+if (string.IsNullOrWhiteSpace(keyRingPath) && !builder.Environment.IsDevelopment())
+{
+    throw new InvalidOperationException(
+        "Production requires DataProtection:KeyRingPath to persist ASP.NET Core Data Protection keys.");
+}
+
+if (!string.IsNullOrWhiteSpace(keyRingPath))
+{
+    Directory.CreateDirectory(keyRingPath);
+    dataProtection.PersistKeysToFileSystem(new DirectoryInfo(keyRingPath));
+}
+
 builder.Services.AddSerilog((services, loggerConfiguration) => loggerConfiguration
     .ReadFrom.Services(services)
     .MinimumLevel.Information()
@@ -227,6 +243,7 @@ builder.Services.AddScoped<IEmployeeSheetProposalRepository, EmployeeSheetPropos
 builder.Services.AddScoped<IEmployeeSheetSyncRunRepository, EmployeeSheetSyncRunRepository>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<INotificationEmailSender, NotificationEmailSender>();
+builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();
 builder.Services.AddScoped<IEmployeeExcelExporter, EmployeeExcelExporter>();
 builder.Services.Configure<GoogleSheetsOptions>(
     builder.Configuration.GetSection(GoogleSheetsOptions.SectionName));

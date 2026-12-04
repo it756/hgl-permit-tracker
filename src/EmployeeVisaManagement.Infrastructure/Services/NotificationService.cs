@@ -120,14 +120,13 @@ public sealed class NotificationService(
 
         foreach (var user in users)
         {
-            var existingNotifications = await context.Set<Notification>()
-                .Where(notification => notification.UserId == user.Id && notification.Type == "VisaExpired")
-                .ToDictionaryAsync(notification => notification.DeduplicationKey, cancellationToken);
             var groupNotifications = new List<(Employee Employee, Notification Notification)>();
             foreach (var employee in expiredEmployees)
             {
                 var key = $"visa-expired:{employee.Id}:{employee.PermitExpiryDate:yyyy-MM-dd}:{user.Id}";
-                if (!existingNotifications.TryGetValue(key, out var notification))
+                var notification = await context.Set<Notification>().FirstOrDefaultAsync(
+                    value => value.DeduplicationKey == key, cancellationToken);
+                if (notification is null)
                 {
                     notification = NewNotification(user.Id, "VisaExpired",
                         "Permit has expired",
@@ -185,6 +184,23 @@ public sealed class NotificationService(
             "Your account has been approved",
             () => BuildAccountApprovalEmail(recipientName),
             "account-approval",
+            cancellationToken);
+    }
+
+    public async Task SendPasswordResetEmailAsync(
+        string userId,
+        string recipientEmail,
+        string recipientName,
+        string resetToken,
+        CancellationToken cancellationToken)
+    {
+        var route = $"reset-password?email={Uri.EscapeDataString(recipientEmail)}&token={Uri.EscapeDataString(resetToken)}";
+        await TrySendEmailAsync(
+            userId,
+            recipientEmail,
+            "Reset your Employee Visa Management password",
+            () => BuildPasswordResetEmail(recipientName, route),
+            "password-reset",
             cancellationToken);
     }
 
@@ -384,6 +400,21 @@ public sealed class NotificationService(
             <p>Your Employee Visa Management account has been approved. You can now sign in and access the application.</p>
             <p><a href="{websiteUrl}">Open Employee Visa Management</a></p>
             <p>This is an automatically generated notification. No reply is required.</p>
+            <p>Kind regards,<br>Employee Visa Management System</p>
+            </body></html>
+            """;
+    }
+
+    private string BuildPasswordResetEmail(string recipientName, string route)
+    {
+        var websiteUrl = WebUtility.HtmlEncode(GetWebsiteUrl(route));
+        return $"""
+            <!doctype html>
+            <html><body style="font-family:Arial,sans-serif;color:#222;line-height:1.5">
+            <p>Hello {WebUtility.HtmlEncode(recipientName)},</p>
+            <p>We received a request to reset your Employee Visa Management password. This link expires in one hour and can only be used once.</p>
+            <p><a href="{websiteUrl}">Reset your password</a></p>
+            <p>If you did not request a password reset, you can ignore this email.</p>
             <p>Kind regards,<br>Employee Visa Management System</p>
             </body></html>
             """;

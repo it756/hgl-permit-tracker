@@ -8,6 +8,12 @@ public interface INotificationService
     Task<VisaExpiryReminderScanResult> ProcessVisaExpiryRemindersAsync(DateOnly today, CancellationToken cancellationToken);
     Task SendAccountApprovalEmailAsync(string userId, string recipientEmail, string recipientName, CancellationToken cancellationToken);
     Task NotifyAdminHrOfPendingSheetProposalsAsync(int proposalCount, CancellationToken cancellationToken);
+    Task SendPasswordResetEmailAsync(
+        string userId,
+        string recipientEmail,
+        string recipientName,
+        string resetToken,
+        CancellationToken cancellationToken);
     Task<List<Notification>> GetForUserAsync(string userId, bool? isRead, int count, CancellationToken cancellationToken);
     Task<int> GetUnreadCountAsync(string userId, CancellationToken cancellationToken);
     Task<bool> SetReadStateAsync(Guid notificationId, string userId, bool isRead, CancellationToken cancellationToken);

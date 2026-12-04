@@ -90,6 +90,13 @@ public sealed class SetUserRoleCommandHandlerTests
             return Task.CompletedTask;
         }
 
+        public Task SendPasswordResetEmailAsync(
+            string userId,
+            string recipientEmail,
+            string recipientName,
+            string resetToken,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public Task NotifySyncFailureAsync(Guid syncRunId, string message, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
         public Task<VisaExpiryReminderScanResult> ProcessVisaExpiryRemindersAsync(

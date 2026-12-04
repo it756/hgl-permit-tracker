@@ -33,3 +33,24 @@ Authorization: Bearer {{accessToken}}
 ### A missing or already archived employee returns 404
 DELETE {{EmployeeVisaManagement.Api_HostAddress}}/api/v1/employees/00000000-0000-0000-0000-000000000099
 Authorization: Bearer {{accessToken}}
+
+###
+
+### Request password-reset instructions (response is generic for all email addresses)
+POST {{EmployeeVisaManagement.Api_HostAddress}}/api/v1/Auth/forgot-password
+Content-Type: application/json
+
+{
+  "email": "employee@example.com"
+}
+
+### Complete password reset with the token from the email
+POST {{EmployeeVisaManagement.Api_HostAddress}}/api/v1/Auth/reset-password
+Content-Type: application/json
+
+{
+  "email": "employee@example.com",
+  "token": "replace-with-token-from-reset-email",
+  "newPassword": "New-Example-Password1",
+  "confirmPassword": "New-Example-Password1"
+}
