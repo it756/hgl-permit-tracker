@@ -118,7 +118,7 @@ public class RefreshTokenCommandHandler(
             "Auth.RefreshToken.UserRetrieved DurationMs={DurationMs}",
             stageTimer.Elapsed.TotalMilliseconds);
 
-        if (user is null || !user.IsApproved)
+        if (user is null || !user.IsApproved || !user.IsActive)
             return Result<AuthResult>.Fail("User Not Found");
 
         stageTimer.Restart();

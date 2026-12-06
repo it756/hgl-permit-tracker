@@ -68,7 +68,7 @@ public sealed class AuthTokenLifetimeTests
             CancellationToken.None);
 
         Assert.False(result.IsSuccess);
-        Assert.Contains("Invalid email or password.", result.Errors);
+        Assert.Contains("Your account has not been approved yet. Please contact an administrator.", result.Errors);
     }
 
     [Fact]
@@ -96,13 +96,75 @@ public sealed class AuthTokenLifetimeTests
         Assert.Contains("User Not Found", result.Errors);
     }
 
-    private static UserDto CreateUser(bool isApproved = true) => new()
+    [Fact]
+    public async Task Login_rejects_a_deactivated_user()
+    {
+        var user = CreateUser(isActive: false);
+        var handler = new LoginUserCommandHandler(
+            new TestIdentityService(user),
+            new TestTokenService(accessTokenLifetimeSeconds: 900),
+            new TestContextRepository());
+
+        var result = await handler.Handle(
+            new LoginUserCommand(user.Email, "password"),
+            CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("Your account has been deactivated. Please contact an administrator to reactivate it.", result.Errors);
+    }
+
+    [Fact]
+    public async Task Login_returns_generic_error_for_invalid_credentials()
+    {
+        var user = CreateUser();
+        var handler = new LoginUserCommandHandler(
+            new TestIdentityService(
+                user,
+                LoginFailureReason.InvalidCredentials),
+            new TestTokenService(accessTokenLifetimeSeconds: 900),
+            new TestContextRepository());
+
+        var result = await handler.Handle(
+            new LoginUserCommand(user.Email, "wrong-password"),
+            CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("Invalid email or password.", result.Errors);
+    }
+
+    [Fact]
+    public async Task Refresh_rejects_a_deactivated_user()
+    {
+        var user = CreateUser(isActive: false);
+        var refreshToken = new RefreshToken
+        {
+            UserId = user.Id,
+            TokenHash = "hash:active-refresh-token",
+            CreatedAt = DateTimeOffset.UtcNow,
+            ExpiresAt = DateTimeOffset.UtcNow.AddDays(1)
+        };
+        var handler = new RefreshTokenCommandHandler(
+            new TestContextRepository(refreshToken),
+            new TestIdentityService(user),
+            new TestTokenService(accessTokenLifetimeSeconds: 900),
+            NullLogger<RefreshTokenCommandHandler>.Instance);
+
+        var result = await handler.Handle(
+            new RefreshTokenCommand("active-refresh-token"),
+            CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("User Not Found", result.Errors);
+    }
+
+    private static UserDto CreateUser(bool isApproved = true, bool isActive = true) => new()
     {
         Id = "user-id",
         FullName = "Sample User",
         Email = "sample@example.test",
         SecurityStamp = "security-stamp",
-        IsApproved = isApproved
+        IsApproved = isApproved,
+        IsActive = isActive
     };
 
     private sealed class TestTokenService(int accessTokenLifetimeSeconds) : ITokenService
@@ -122,10 +184,18 @@ public sealed class AuthTokenLifetimeTests
         public string HashRefreshToken(string refreshToken) => $"hash:{refreshToken}";
     }
 
-    private sealed class TestIdentityService(UserDto user) : IIdentityService
+    private sealed class TestIdentityService(
+        UserDto user,
+        LoginFailureReason? failureReason = null) : IIdentityService
     {
-        public Task<UserDto?> AuthenticateAsync(string email, string password) =>
-            Task.FromResult<UserDto?>(user);
+        public Task<UserAuthenticationResult> AuthenticateAsync(string email, string password) =>
+            Task.FromResult(failureReason is { } reason
+                ? UserAuthenticationResult.Rejected(reason)
+                : user.IsActive
+                    ? user.IsApproved
+                        ? UserAuthenticationResult.Authenticated(user)
+                        : UserAuthenticationResult.Rejected(LoginFailureReason.AccountPendingApproval)
+                    : UserAuthenticationResult.Rejected(LoginFailureReason.AccountDeactivated));
 
         public Task<UserDto?> GetUserByIdAsync(string userId) =>
             Task.FromResult<UserDto?>(user);
@@ -148,6 +218,14 @@ public sealed class AuthTokenLifetimeTests
             string actorUserId,
             string targetUserId,
             string role) =>
+            throw new NotSupportedException();
+        public Task<(UserDto? User, List<string> Errors)> DeactivateUserAsync(
+            string actorUserId,
+            string targetUserId) =>
+            throw new NotSupportedException();
+        public Task<(UserDto? User, List<string> Errors)> ReactivateUserAsync(
+            string actorUserId,
+            string targetUserId) =>
             throw new NotSupportedException();
     }
 

@@ -365,6 +365,49 @@ app.UseMiddleware<RequestLogContextMiddleware>();
 app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
+app.MapGet("/health", async (
+    ApplicationDbContext dbContext,
+    ILoggerFactory loggerFactory,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var canConnect = await dbContext.Database.CanConnectAsync(cancellationToken);
+        return canConnect
+            ? Results.Json(new
+            {
+                status = "Healthy",
+                database = "Connected"
+            })
+            : Results.Json(
+                new
+                {
+                    status = "Unhealthy",
+                    database = "Unavailable"
+                },
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+    {
+        throw;
+    }
+    catch (Exception exception)
+    {
+        loggerFactory
+            .CreateLogger("EmployeeVisaManagement.Api.Health")
+            .LogWarning(
+                exception,
+                "{EventName} database connectivity check failed",
+                "Health.Database.Unavailable");
+        return Results.Json(
+            new
+            {
+                status = "Unhealthy",
+                database = "Unavailable"
+            },
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+});
 app.MapFallback(async context =>
 {
     if (context.Request.Path.StartsWithSegments("/api"))

@@ -16,6 +16,7 @@ export type User = {
   roles: string[]
   isPrimaryAdminHr: boolean
   isApproved: boolean
+  isActive: boolean
 }
 
 export type LoginResult = { accessToken: string; expiresIn: number; user: User }

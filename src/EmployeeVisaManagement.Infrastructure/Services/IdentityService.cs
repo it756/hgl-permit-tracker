@@ -16,6 +16,9 @@ public sealed class IdentityService(
     ApplicationDbContext context,
     ILogger<IdentityService> logger) : IIdentityService
 {
+    private static bool IsDeactivated(ApplicationUser user) =>
+        user.LockoutEnd == DateTimeOffset.MaxValue;
+
     public async Task<bool> EmailExistsAsync(string email)
     {
         return await userManager.FindByEmailAsync(email) is not null;
@@ -70,7 +73,7 @@ public sealed class IdentityService(
         return await userManager.CheckPasswordAsync(user, password);
     }
 
-    public async Task<UserDto?> AuthenticateAsync(string email,string password)
+    public async Task<UserAuthenticationResult> AuthenticateAsync(string email, string password)
     {
         var totalTimer = Stopwatch.StartNew();
 
@@ -86,7 +89,15 @@ public sealed class IdentityService(
             user is not null);
 
         if (user is null)
-            return null;
+            return UserAuthenticationResult.Rejected(LoginFailureReason.InvalidCredentials);
+
+        if (IsDeactivated(user))
+        {
+            var passwordIsValid = await userManager.CheckPasswordAsync(user, password);
+            return UserAuthenticationResult.Rejected(passwordIsValid
+                ? LoginFailureReason.AccountDeactivated
+                : LoginFailureReason.InvalidCredentials);
+        }
 
         var passwordTimer = Stopwatch.StartNew();
 
@@ -103,10 +114,10 @@ public sealed class IdentityService(
             result.Succeeded);
 
         if (!result.Succeeded)
-            return null;
+            return UserAuthenticationResult.Rejected(LoginFailureReason.InvalidCredentials);
 
         if (await userManager.IsInRoleAsync(user, IdentityRoleNames.PendingApproval))
-            return null;
+            return UserAuthenticationResult.Rejected(LoginFailureReason.AccountPendingApproval);
 
         var dtoTimer = Stopwatch.StartNew();
 
@@ -122,22 +133,7 @@ public sealed class IdentityService(
             dtoTimer.Elapsed.TotalMilliseconds,
             totalTimer.Elapsed.TotalMilliseconds);
 
-        return userDto;
-
-        // var user = await userManager.FindByEmailAsync(email);
-
-        // if (user is null)
-        //     return null;
-
-        // var result = await signInManager.CheckPasswordSignInAsync(
-        //     user,
-        //     password,
-        //     lockoutOnFailure: true);
-
-        // if (!result.Succeeded)
-        //     return null;
-
-        // return await ToUserDtoAsync(user);
+        return UserAuthenticationResult.Authenticated(userDto);
     }
 
 
@@ -221,10 +217,80 @@ public sealed class IdentityService(
         return (await ToUserDtoAsync(user), []);
     }
 
+    public async Task<(UserDto? User, List<string> Errors)> DeactivateUserAsync(
+        string actorUserId,
+        string targetUserId)
+    {
+        var actor = await userManager.FindByIdAsync(actorUserId);
+        if (actor is null || !await userManager.IsInRoleAsync(actor, IdentityRoleNames.AdminHr))
+            return (null, ["Only Admin HR users can deactivate accounts."]);
+
+        var user = await userManager.FindByIdAsync(targetUserId);
+        if (user is null)
+            return (null, ["User not found."]);
+        if (actorUserId == targetUserId)
+            return (null, ["You cannot deactivate your own account."]);
+        if (user.IsPrimaryAdminHr)
+            return (null, ["The primary Admin HR cannot be deactivated."]);
+
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        var enableLockoutResult = await userManager.SetLockoutEnabledAsync(user, true);
+        if (!enableLockoutResult.Succeeded)
+            return (null, enableLockoutResult.Errors.Select(error => error.Description).ToList());
+
+        var lockoutResult = await userManager.SetLockoutEndDateAsync(
+            user,
+            DateTimeOffset.MaxValue);
+        if (!lockoutResult.Succeeded)
+            return (null, lockoutResult.Errors.Select(error => error.Description).ToList());
+
+        var stampResult = await userManager.UpdateSecurityStampAsync(user);
+        if (!stampResult.Succeeded)
+            return (null, stampResult.Errors.Select(error => error.Description).ToList());
+
+        var revokedAt = DateTimeOffset.UtcNow;
+        await context.RefreshToken
+            .Where(refreshToken => refreshToken.UserId == user.Id && refreshToken.RevokedAt == null)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(refreshToken => refreshToken.RevokedAt, revokedAt)
+                .SetProperty(refreshToken => refreshToken.UpdatedAt, revokedAt));
+
+        await transaction.CommitAsync();
+        return (await ToUserDtoAsync(user), []);
+    }
+
+    public async Task<(UserDto? User, List<string> Errors)> ReactivateUserAsync(
+        string actorUserId,
+        string targetUserId)
+    {
+        var actor = await userManager.FindByIdAsync(actorUserId);
+        if (actor is null || !await userManager.IsInRoleAsync(actor, IdentityRoleNames.AdminHr))
+            return (null, ["Only Admin HR users can reactivate accounts."]);
+
+        var user = await userManager.FindByIdAsync(targetUserId);
+        if (user is null)
+            return (null, ["User not found."]);
+        if (!IsDeactivated(user))
+            return (null, ["User account is not deactivated."]);
+
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        var lockoutResult = await userManager.SetLockoutEndDateAsync(user, null);
+        if (!lockoutResult.Succeeded)
+            return (null, lockoutResult.Errors.Select(error => error.Description).ToList());
+
+        var stampResult = await userManager.UpdateSecurityStampAsync(user);
+        if (!stampResult.Succeeded)
+            return (null, stampResult.Errors.Select(error => error.Description).ToList());
+
+        await transaction.CommitAsync();
+        return (await ToUserDtoAsync(user), []);
+    }
+
     private async Task<UserDto> ToUserDtoAsync(ApplicationUser user)
     {
         var roles = await userManager.GetRolesAsync(user);
         var isApproved = !roles.Contains(IdentityRoleNames.PendingApproval);
+        var isActive = !IsDeactivated(user);
         return new UserDto
         {
             Id = user.Id,
@@ -235,6 +301,7 @@ public sealed class IdentityService(
             SecurityStamp = await userManager.GetSecurityStampAsync(user) ?? string.Empty,
             IsPrimaryAdminHr = user.IsPrimaryAdminHr,
             IsApproved = isApproved,
+            IsActive = isActive,
             EnableNotifications = user.EnableNotifications,
             CreatedAt = user.CreatedAt,
             LastUpdatedAt = user.LastUpdatedAt

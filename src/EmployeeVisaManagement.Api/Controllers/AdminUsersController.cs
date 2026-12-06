@@ -1,4 +1,6 @@
 using EmployeeVisaManagement.Application.DTOs;
+using EmployeeVisaManagement.Application.Features.UserManagement.Commands.DeactivateUser;
+using EmployeeVisaManagement.Application.Features.UserManagement.Commands.ReactivateUser;
 using EmployeeVisaManagement.Application.Features.UserManagement.Commands.SetUserRole;
 using EmployeeVisaManagement.Application.Features.UserManagement.Queries.ListUsers;
 using EmployeeVisaManagement.Shared.Responses;
@@ -48,9 +50,50 @@ public sealed class AdminUsersController(IMediator mediator) : ControllerBase
 
         return Ok(ApiResponse<UserDto>.Success(result.Value!, "User role updated."));
     }
+
+    [HttpPut("{userId}/status")]
+    public async Task<IActionResult> SetStatus(
+        string userId,
+        [FromBody] SetUserStatusRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.IsActive is null)
+            return BadRequest(ApiResponse<UserDto>.Failure("Account status is required.", null));
+
+        var actorUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(actorUserId))
+            return Unauthorized(ApiResponse<UserDto>.Failure("User not authenticated.", null));
+
+        var result = request.IsActive.Value
+            ? await mediator.Send(new ReactivateUserCommand(userId, actorUserId), cancellationToken)
+            : await mediator.Send(new DeactivateUserCommand(userId, actorUserId), cancellationToken);
+        if (!result.IsSuccess)
+        {
+            var isMissingUser = result.Errors.Contains("User not found.");
+            var isForbidden = result.Errors.Any(error =>
+                error.Contains("primary Admin HR", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("own account", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("Only Admin HR", StringComparison.OrdinalIgnoreCase));
+            if (isMissingUser)
+                return NotFound(ApiResponse<UserDto>.Failure("User not found.", result.Errors));
+            if (isForbidden)
+                return StatusCode(StatusCodes.Status403Forbidden,
+                    ApiResponse<UserDto>.Failure("The account status cannot be changed.", result.Errors));
+            return BadRequest(ApiResponse<UserDto>.Failure("User account status could not be changed.", result.Errors));
+        }
+
+        return Ok(ApiResponse<UserDto>.Success(
+            result.Value!,
+            request.IsActive.Value ? "User account reactivated." : "User account deactivated."));
+    }
 }
 
 public sealed class SetUserRoleRequest
 {
     public string Role { get; set; } = string.Empty;
+}
+
+public sealed class SetUserStatusRequest
+{
+    public bool? IsActive { get; set; }
 }

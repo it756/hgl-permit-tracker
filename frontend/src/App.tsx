@@ -48,7 +48,7 @@ function isView(value: string): value is View {
 }
 
 function errorText(error: unknown): string {
-  if (error instanceof ApiError) return [error.message, ...error.details].filter(Boolean).join(' ')
+  if (error instanceof ApiError) return error.details.length > 0 ? error.details.join(' ') : error.message
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
 }
 
@@ -988,6 +988,22 @@ function UsersPage({ user, notify }: { user: User; notify: (text: string, tone?:
     } catch (error) { notify(errorText(error), 'error') }
     finally { setUpdating(null) }
   }
+  const setAccountActive = async (target: User, activate: boolean) => {
+    const action = activate
+      ? `Reactivate ${target.fullName}?`
+      : `Deactivate ${target.fullName}? Their current sessions will be ended.`
+    if (!window.confirm(action)) return
+    setUpdating(target.id)
+    try {
+      await apiRequest(`/admin/users/${encodeURIComponent(target.id)}/status`, {
+        method: 'PUT',
+        body: JSON.stringify({ isActive: activate }),
+      })
+      notify(`${target.fullName}'s account was ${activate ? 'reactivated' : 'deactivated'}.`)
+      await load()
+    } catch (error) { notify(errorText(error), 'error') }
+    finally { setUpdating(null) }
+  }
   const filtered = users.filter(item => `${item.fullName} ${item.email}`.toLowerCase().includes(search.toLowerCase()))
 
   return <>
@@ -1002,8 +1018,16 @@ function UsersPage({ user, notify }: { user: User; notify: (text: string, tone?:
         const cannotDemote = targetIsAdmin && (!user.isPrimaryAdminHr || isPrimaryTarget || isSelf)
         return <tr key={target.id}><td><div className="employee-cell"><span className="avatar avatar-small">{target.initials || initials(target.fullName)}</span><span><strong>{target.fullName}</strong><small>{target.email}</small></span></div></td>
           <td>{target.isApproved ? <span className={`role-pill ${targetIsAdmin ? 'role-admin' : 'role-hr'}`}>{targetIsAdmin ? 'Admin HR' : targetIsHr ? 'HR' : 'No role'}{isPrimaryTarget && <span className="primary-star"> · Primary</span>}</span> : <StatusBadge status="Pending approval" />}</td>
-          <td>{formatDate(target.createdAt)}</td><td><StatusBadge status={target.isApproved ? 'Active' : 'Pending'} /></td>
-          <td>{!target.isApproved ? <button className="button button-secondary button-small" disabled={updating === target.id} onClick={() => void setRole(target, 'HR')}>{updating === target.id ? 'Saving…' : 'Approve & grant HR'}</button> : targetIsAdmin ? <button className="button button-secondary button-small" disabled={updating === target.id || cannotDemote} title={isPrimaryTarget ? 'The primary Admin HR cannot be demoted.' : !user.isPrimaryAdminHr ? 'Only the primary Admin HR can demote another Admin HR.' : isSelf ? 'You cannot demote your own account.' : ''} onClick={() => void setRole(target, 'HR')}>{updating === target.id ? 'Saving…' : 'Set as HR'}</button> : <button className="button button-secondary button-small" disabled={updating === target.id} onClick={() => void setRole(target, 'Admin HR')}>{updating === target.id ? 'Saving…' : 'Promote to Admin HR'}</button>}</td>
+          <td>{formatDate(target.createdAt)}</td><td><StatusBadge status={!target.isApproved ? 'Pending' : target.isActive ? 'Active' : 'Inactive'} /></td>
+          <td>{<>
+            {!target.isApproved
+              ? <button className="button button-secondary button-small" disabled={updating === target.id} onClick={() => void setRole(target, 'HR')}>{updating === target.id ? 'Saving…' : 'Approve & grant HR'}</button>
+              : targetIsAdmin
+                ? <button className="button button-secondary button-small" disabled={updating === target.id || cannotDemote} title={isPrimaryTarget ? 'The primary Admin HR cannot be demoted.' : !user.isPrimaryAdminHr ? 'Only the primary Admin HR can demote another Admin HR.' : isSelf ? 'You cannot demote your own account.' : ''} onClick={() => void setRole(target, 'HR')}>{updating === target.id ? 'Saving…' : 'Set as HR'}</button>
+                : <button className="button button-secondary button-small" disabled={updating === target.id} onClick={() => void setRole(target, 'Admin HR')}>{updating === target.id ? 'Saving…' : 'Promote to Admin HR'}</button>}
+            {target.isApproved && target.isActive && !isSelf && !isPrimaryTarget && <button className="button button-secondary button-small" disabled={updating === target.id} onClick={() => void setAccountActive(target, false)} style={{ marginLeft: '0.5rem' }}>Deactivate</button>}
+            {target.isApproved && !target.isActive && <button className="button button-secondary button-small" disabled={updating === target.id} onClick={() => void setAccountActive(target, true)} style={{ marginLeft: '0.5rem' }}>Reactivate</button>}
+          </>}</td>
         </tr>
       })}</tbody></table></div>}
     </section>
@@ -1012,7 +1036,7 @@ function UsersPage({ user, notify }: { user: User; notify: (text: string, tone?:
 
 function StatusBadge({ status }: { status: string }) {
   const key = status.toLowerCase()
-  const tone = ['active', 'approved', 'resolved', 'renew'].includes(key) ? 'good' : ['expired', 'rejected', 'invalid'].includes(key) ? 'bad' : ['notset', 'pendingreview', 'needsreview', 'pending', 'pending approval', 'unmatched'].includes(key) ? 'warning' : 'neutral'
+  const tone = ['active', 'approved', 'resolved', 'renew'].includes(key) ? 'good' : ['expired', 'rejected', 'invalid', 'inactive'].includes(key) ? 'bad' : ['notset', 'pendingreview', 'needsreview', 'pending', 'pending approval', 'unmatched'].includes(key) ? 'warning' : 'neutral'
   return <span className={`status-badge status-${tone}`}><i />{label(status)}</span>
 }
 

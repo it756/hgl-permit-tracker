@@ -15,13 +15,19 @@ public interface IIdentityService
         string email,
         string password,
         string initials);
-    Task<UserDto?> AuthenticateAsync(
-    string email,
-    string password);
+    Task<UserAuthenticationResult> AuthenticateAsync(
+        string email,
+        string password);
     Task<UserDto?> GetUserByIdAsync(string userId);
     Task<List<UserDto>> GetAllUsersAsync();
     Task<(UserDto? User, List<string> Errors)> SetUserRoleAsync(
         string actorUserId,
         string targetUserId,
         string role);
+    Task<(UserDto? User, List<string> Errors)> DeactivateUserAsync(
+        string actorUserId,
+        string targetUserId);
+    Task<(UserDto? User, List<string> Errors)> ReactivateUserAsync(
+        string actorUserId,
+        string targetUserId);
 }

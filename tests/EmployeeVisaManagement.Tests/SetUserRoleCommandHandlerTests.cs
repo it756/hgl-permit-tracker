@@ -72,8 +72,14 @@ public sealed class SetUserRoleCommandHandlerTests
             string email,
             string password,
             string initials) => throw new NotSupportedException();
-        public Task<UserDto?> AuthenticateAsync(string email, string password) => throw new NotSupportedException();
+        public Task<UserAuthenticationResult> AuthenticateAsync(string email, string password) => throw new NotSupportedException();
         public Task<List<UserDto>> GetAllUsersAsync() => throw new NotSupportedException();
+        public Task<(UserDto? User, List<string> Errors)> DeactivateUserAsync(
+            string actorUserId,
+            string targetUserId) => throw new NotSupportedException();
+        public Task<(UserDto? User, List<string> Errors)> ReactivateUserAsync(
+            string actorUserId,
+            string targetUserId) => throw new NotSupportedException();
     }
 
     private sealed class TestNotificationService : INotificationService

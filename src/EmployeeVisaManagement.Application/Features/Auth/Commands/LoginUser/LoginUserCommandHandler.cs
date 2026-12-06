@@ -31,16 +31,24 @@ public class LoginUserCommandHandler(
         
         var email = request.Email.Trim().ToLowerInvariant();
 
-        var user = await identityService.AuthenticateAsync(
+        var authentication = await identityService.AuthenticateAsync(
             email,
             request.Password);
 
-        if (user is null || !user.IsApproved)
+        if (authentication.FailureReason is { } failureReason)
         {
-            errors.Add("Invalid email or password.");
+            errors.Add(failureReason switch
+            {
+                LoginFailureReason.AccountPendingApproval =>
+                    "Your account has not been approved yet. Please contact an administrator.",
+                LoginFailureReason.AccountDeactivated =>
+                    "Your account has been deactivated. Please contact an administrator to reactivate it.",
+                _ => "Invalid email or password."
+            });
             return Result<AuthResult>.Fail(errors);
         }
 
+        var user = authentication.User!;
         var accessToken = tokenService.GenerateAccessToken(
             user.Id,
             user.FullName,
