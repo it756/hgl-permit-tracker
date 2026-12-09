@@ -36,3 +36,5 @@ src/EmployeeVisaManagement.Api/appsettings*.json
 *.pem
 *.key
 *.p12
+
+staging-migrations.sql
