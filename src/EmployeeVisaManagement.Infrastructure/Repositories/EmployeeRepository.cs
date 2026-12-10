@@ -189,6 +189,15 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
             .ToListAsync(cancellationToken);
     }
 
+    public Task<List<Employee>> GetAllIncludingArchivedAsync(
+        CancellationToken cancellationToken)
+    {
+        return context.Employees
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task UpdateAsync(
         Employee employee,
         CancellationToken cancellationToken)

@@ -65,7 +65,7 @@ public sealed class CheckEmployeeSheetSyncHandler(
                 var invalidKey = employee is not null
                     ? $"ModifiedEmployee|{employee.EmployeeId}"
                     : !string.IsNullOrWhiteSpace(parsed.EmployeeId)
-                        ? $"UnmatchedEmployee|{parsed.EmployeeId}"
+                        ? $"NewEmployeeWithExistingId|{parsed.EmployeeId}"
                         : $"NewEmployeeCandidate|{EmployeeSheetRowMapper.NormalizeIdentityName(parsed.FullName)}|{parsed.PermitType}";
                 if (open.TryGetValue(invalidKey, out var invalidProposal))
                 {
@@ -83,7 +83,7 @@ public sealed class CheckEmployeeSheetSyncHandler(
                 EmployeeSheetSyncRowStatus.Modified => EmployeeSheetProposalType.ModifiedEmployee,
                 EmployeeSheetSyncRowStatus.Unmatched when string.IsNullOrWhiteSpace(parsed.EmployeeId)
                     => EmployeeSheetProposalType.NewEmployeeCandidate,
-                EmployeeSheetSyncRowStatus.Unmatched => EmployeeSheetProposalType.UnmatchedEmployee,
+                EmployeeSheetSyncRowStatus.Unmatched => EmployeeSheetProposalType.NewEmployeeWithExistingId,
                 _ => null
             };
             if (type is null)
@@ -333,6 +333,7 @@ public sealed class CheckEmployeeSheetSyncHandler(
     {
         EmployeeSheetProposalType.ModifiedEmployee => $"ModifiedEmployee|{employee!.EmployeeId}",
         EmployeeSheetProposalType.UnmatchedEmployee => $"UnmatchedEmployee|{row.EmployeeId}",
+        EmployeeSheetProposalType.NewEmployeeWithExistingId => $"NewEmployeeWithExistingId|{row.EmployeeId}",
         _ => $"NewEmployeeCandidate|{EmployeeSheetRowMapper.NormalizeIdentityName(row.FullName)}|{row.PermitType}"
     };
 }

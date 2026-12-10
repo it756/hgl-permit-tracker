@@ -150,6 +150,11 @@ public sealed class ArchiveEmployeeCommandHandlerTests
         public Task<List<Employee>> GetAllAsync(CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
+        public Task<List<Employee>> GetAllIncludingArchivedAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(employee is null
+                ? new List<Employee>()
+                : new List<Employee> { employee });
+
         public Task UpdateAsync(Employee item, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 

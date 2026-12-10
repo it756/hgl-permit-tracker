@@ -3,6 +3,7 @@ using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.Create
 using EmployeeVisaManagement.Application.Features.EmployeeRecord.Commands.UpdateEmployeeRecord;
 using EmployeeVisaManagement.Application.Features.EmployeeSheetImport;
 using EmployeeVisaManagement.Application.Interfaces;
+using EmployeeVisaManagement.Application.Exceptions;
 using EmployeeVisaManagement.Domain.Entities;
 using EmployeeVisaManagement.Domain.Enums;
 using EmployeeVisaManagement.Shared;
@@ -103,6 +104,10 @@ public sealed class ReviewEmployeeSheetProposalHandler(
         ParsedEmployeeSheetRow? parsedRow = proposal.Type == EmployeeSheetProposalType.ModifiedEmployee
             ? parsedSheet.Rows.Values.FirstOrDefault(row =>
                 string.Equals(row.EmployeeId, proposal.EmployeeId, StringComparison.OrdinalIgnoreCase))
+            : proposal.Type == EmployeeSheetProposalType.NewEmployeeWithExistingId
+                ? proposal.SheetRowNumber.HasValue
+                    ? parsedSheet.Rows.GetValueOrDefault(proposal.SheetRowNumber.Value)
+                    : null
             : parsedSheet.Rows.GetValueOrDefault(proposal.SheetRowNumber ?? -1);
 
         if (parsedRow is null || parsedRow.Errors.Count > 0)
@@ -209,6 +214,69 @@ public sealed class ReviewEmployeeSheetProposalHandler(
                 }
             }
         }
+        else if (proposal.Type == EmployeeSheetProposalType.NewEmployeeWithExistingId)
+        {
+            if (string.IsNullOrWhiteSpace(proposal.EmployeeId))
+                return await MarkNeedsReviewAsync(proposal, request,
+                    "The proposal has no Employee ID. Refresh the check and review it again.",
+                    cancellationToken);
+
+            if (!string.Equals(parsedRow.EmployeeId, proposal.EmployeeId, StringComparison.OrdinalIgnoreCase))
+                return await MarkNeedsReviewAsync(proposal, request,
+                    "The Employee ID in the sheet row no longer matches the proposal. Refresh the check and review it again.",
+                    cancellationToken);
+
+            var matchingRows = parsedSheet.Rows.Values
+                .Where(row =>
+                    !string.IsNullOrWhiteSpace(row.EmployeeId) &&
+                    string.Equals(row.EmployeeId, proposal.EmployeeId, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (matchingRows.Count != 1)
+                return await MarkNeedsReviewAsync(proposal, request,
+                    "The Employee ID must appear exactly once in the sheet. Refresh the check and review it again.",
+                    cancellationToken);
+
+            var allEmployees = await employees.GetAllIncludingArchivedAsync(cancellationToken);
+            if (allEmployees.Any(existing =>
+                string.Equals(existing.EmployeeId, proposal.EmployeeId, StringComparison.OrdinalIgnoreCase)))
+                return await MarkNeedsReviewAsync(proposal, request,
+                    "The Employee ID is already assigned to an employee, including archived records. Resolve it manually.",
+                    cancellationToken);
+
+            if (allEmployees.Any(existing =>
+                EmployeeSheetRowMapper.NormalizeIdentityName(existing.FullName) ==
+                EmployeeSheetRowMapper.NormalizeIdentityName(parsedRow.FullName) &&
+                existing.PermitType == parsedRow.PermitType))
+                return await MarkNeedsReviewAsync(proposal, request,
+                    "An employee with this name and permit type already exists. Resolve the identity before creating another record.",
+                    cancellationToken);
+
+            var created = await sender.Send(new CreateEmployeeCommand(
+                parsedRow.FullName,
+                parsedRow.Sex!.Value,
+                parsedRow.PermitType!.Value,
+                parsedRow.PermitExpiryDate,
+                parsedRow.Subsidiary!.Value,
+                parsedRow.Qualifications,
+                parsedRow.RenewalDecision,
+                request.ReviewedByUserId,
+                parsedRow.EmployeeId), cancellationToken);
+            if (!created.IsSuccess || created.Value is null)
+            {
+                var creationNote = created.Errors.Count > 0
+                    ? $"Employee creation failed: {string.Join(" ", created.Errors)}"
+                    : "Employee creation failed. Resolve the identity and retry the proposal.";
+                return await MarkNeedsReviewAsync(proposal, request, creationNote, cancellationToken);
+            }
+
+            if (!string.Equals(created.Value.EmployeeId, parsedRow.EmployeeId, StringComparison.Ordinal))
+                return await MarkNeedsReviewAsync(proposal, request,
+                    "The created employee's Employee ID does not match the sheet row. Resolve the identity manually.",
+                    cancellationToken);
+
+            proposal.EmployeeId = created.Value.EmployeeId;
+            proposal.EmployeeRecordId = created.Value.Id;
+        }
         else if (employee is not null)
         {
             var updated = await sender.Send(new UpdateEmployeeCommand(
@@ -229,8 +297,33 @@ public sealed class ReviewEmployeeSheetProposalHandler(
         proposal.ReviewedByUserId = request.ReviewedByUserId;
         proposal.ReviewedAt = DateTimeOffset.UtcNow;
         proposal.ReviewNote = request.ReviewNote;
-        await AddDecisionAuditAsync(proposal, request, cancellationToken);
-        await proposals.SaveChangesAsync(cancellationToken);
+        if (proposal.Type == EmployeeSheetProposalType.NewEmployeeWithExistingId)
+        {
+            try
+            {
+                await proposals.SaveDecisionWithAuditAsync(
+                    proposal,
+                    CreateDecisionAudit(proposal, request),
+                    cancellationToken);
+            }
+            catch (EmployeeSheetProposalDecisionPersistenceException exception)
+            {
+                proposal.Status = EmployeeSheetProposalStatus.NeedsReview;
+                proposal.EmployeeRecordId = null;
+                var recoveryNote =
+                    $"The employee was created, but proposal persistence failed. Manual review is required; do not rely on matching Employee ID to link the record. {exception.InnerException?.Message}";
+                proposal.ReviewNote = recoveryNote.Length <= 1000
+                    ? recoveryNote
+                    : recoveryNote[..1000];
+                await proposals.SaveChangesAsync(cancellationToken);
+                return Result<EmployeeSheetProposalDto>.Fail(proposal.ReviewNote);
+            }
+        }
+        else
+        {
+            await AddDecisionAuditAsync(proposal, request, cancellationToken);
+            await proposals.SaveChangesAsync(cancellationToken);
+        }
         return Result<EmployeeSheetProposalDto>.Success(EmployeeSheetProposalSnapshot.ToDto(proposal));
     }
 
@@ -252,7 +345,13 @@ public sealed class ReviewEmployeeSheetProposalHandler(
         ReviewEmployeeSheetProposalCommand request,
         CancellationToken cancellationToken)
     {
-        await proposals.AddAuditLogAsync(new AuditLog
+        await proposals.AddAuditLogAsync(CreateDecisionAudit(proposal, request), cancellationToken);
+    }
+
+    private static AuditLog CreateDecisionAudit(
+        EmployeeSheetProposal proposal,
+        ReviewEmployeeSheetProposalCommand request) =>
+        new()
         {
             Id = Guid.NewGuid(),
             EntityType = "EmployeeSheetProposal",
@@ -270,8 +369,7 @@ public sealed class ReviewEmployeeSheetProposalHandler(
                 proposal.LatestProposedValuesJson,
                 request.ReviewNote
             })
-        }, cancellationToken);
-    }
+        };
 
     private static string GetCurrentSnapshotHash(
         IReadOnlyList<GoogleSheetRow> rows) => Convert.ToHexString(
