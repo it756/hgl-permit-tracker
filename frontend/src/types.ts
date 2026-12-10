@@ -75,6 +75,16 @@ export type Proposal = {
   reviewedAt: string | null
   reviewNote: string | null
 }
+export type BulkProposalReviewResult = {
+  succeededCount: number
+  failedCount: number
+  rows: {
+    proposalId: string
+    isSuccess: boolean
+    status: string | null
+    errors: string[]
+  }[]
+}
 export type SyncPreview = {
   snapshotHash: string
   dataRowCount: number

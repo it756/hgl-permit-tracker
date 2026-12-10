@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ApiError, apiRequest, downloadFile, resumeSession, setAccessToken, signIn, signOut } from './api'
-import type { ArchivedEmployee, AuditLog, Employee, EmployeeDashboardSummary, ImportPreview, ImportResult, LoginResult, Notification, Page, Proposal, ReminderScanResult, RenewalDecision, Sex, Subsidiary, SyncPreview, User } from './types'
+import type { ArchivedEmployee, AuditLog, BulkProposalReviewResult, Employee, EmployeeDashboardSummary, ImportPreview, ImportResult, LoginResult, Notification, Page, Proposal, ReminderScanResult, RenewalDecision, Sex, Subsidiary, SyncPreview, User } from './types'
 import { label, permitTypes, renewalDecisions, subsidiaries } from './types'
 import './App.css'
 
@@ -728,6 +728,7 @@ function SheetPage({ isAdmin, notify }: { isAdmin: boolean; notify: (text: strin
   const [checking, setChecking] = useState(false)
   const [previewingImport, setPreviewingImport] = useState(false)
   const [applyingImport, setApplyingImport] = useState(false)
+  const [bulkApproving, setBulkApproving] = useState(false)
   const [resolving, setResolving] = useState<string | null>(null)
   const [employeeIds, setEmployeeIds] = useState<Record<string, string>>({})
 
@@ -781,6 +782,52 @@ function SheetPage({ isAdmin, notify }: { isAdmin: boolean; notify: (text: strin
     } catch (error) { notify(errorText(error), 'error') }
   }
 
+  const eligibleBulkProposals = proposals.filter(proposal =>
+    proposal.status === 'PendingReview' &&
+    proposal.type !== 'UnmatchedEmployee' &&
+    proposal.type !== 'MissingEmployee')
+
+  const approveAll = async () => {
+    if (!isAdmin || bulkApproving || eligibleBulkProposals.length === 0) return
+    const confirmed = window.confirm(
+      `Approve all ${eligibleBulkProposals.length} eligible proposals? This may create or update employee records. Missing, unmatched, and proposals requiring further review are excluded.`,
+    )
+    if (!confirmed) return
+
+    setBulkApproving(true)
+    try {
+      const result = await apiRequest<BulkProposalReviewResult>('/employee-sheet-sync/proposals/bulk-review', {
+        method: 'POST',
+        body: JSON.stringify({
+          proposalIds: eligibleBulkProposals.map(proposal => proposal.id),
+          approve: true,
+          reviewNote: null,
+        }),
+      })
+      await loadProposals()
+      if (result.failedCount === 0) {
+        notify(`${result.succeededCount} proposals approved.`)
+      } else {
+        const messages = result.rows
+          .filter(row => !row.isSuccess)
+          .flatMap(row => row.errors)
+          .map(message => message.trim())
+          .filter(Boolean)
+          .slice(0, 2)
+        const details = messages.length > 0 ? ` ${messages.join(' ')}` : ''
+        notify(
+          `Bulk approval completed: ${result.succeededCount} succeeded, ${result.failedCount} failed.${details}`,
+          'error',
+        )
+      }
+    } catch (error) {
+      notify(errorText(error), 'error')
+      await loadProposals()
+    } finally {
+      setBulkApproving(false)
+    }
+  }
+
   const resolveProposal = async (proposal: Proposal) => {
     const employeeId = employeeIds[proposal.id]?.trim()
     if (!employeeId) { notify('Enter the correct employee ID first.', 'error'); return }
@@ -804,7 +851,7 @@ function SheetPage({ isAdmin, notify }: { isAdmin: boolean; notify: (text: strin
       {preview && <div className="surface sheet-count"><span className="count-label">Last check · rows</span><strong>{preview.dataRowCount}</strong><span className="count-sub">{preview.modifiedCount} modified · {preview.unmatchedCount} unmatched</span></div>}
     </div>
     {preview && <div className="preview-ribbon"><span>✓</span><div><strong>Latest sheet check finished</strong><small>{preview.createdProposalCount} proposals created, {preview.flaggedForReviewCount} flagged for review · {preview.unchangedCount} unchanged rows</small></div></div>}
-    <section className="surface proposals-panel"><div className="panel-heading"><div><h2>Change proposals</h2><p>Review detected changes before they update employee records.</p></div><span className="count-pill">{pending.length} pending</span></div>
+    <section className="surface proposals-panel"><div className="panel-heading"><div><h2>Change proposals</h2><p>Review detected changes before they update employee records.</p></div><div className="proposal-heading-actions"><span className="count-pill">{pending.length} pending</span>{isAdmin && <button className="button button-primary button-small" onClick={() => void approveAll()} disabled={bulkApproving || loading || eligibleBulkProposals.length === 0}>{bulkApproving ? 'Approving…' : `Approve All (${eligibleBulkProposals.length})`}</button>}</div></div>
       {loading ? <Loading /> : proposals.length === 0 ? <EmptyState title="No sheet proposals yet" description="Run a check to compare the connected Google Sheet with employee records." action={<button className="button button-secondary" onClick={checkSheet}>Check sheet</button>} /> : <div className="proposal-list">{proposals.map(proposal => <ProposalCard key={proposal.id} proposal={proposal} isAdmin={isAdmin} employeeId={employeeIds[proposal.id] ?? ''} onEmployeeId={value => setEmployeeIds(current => ({ ...current, [proposal.id]: value }))} onReview={action => void review(proposal, action)} onResolve={() => void resolveProposal(proposal)} resolving={resolving === proposal.id} />)}</div>}
     </section>
   </>
