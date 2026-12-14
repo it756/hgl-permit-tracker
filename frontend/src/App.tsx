@@ -195,12 +195,12 @@ function App() {
       isAuthenticated={user !== null}
     />
   }
-  if (loading) return <div className="boot-screen"><div className="brand-mark">H</div><span>Loading your workspace…</span></div>
+  if (loading) return <div className="boot-screen"><div className="brand-mark">P</div><span>Loading your workspace…</span></div>
   if (route === 'root' ||
       (route === 'auth' && user !== null) ||
       (isView(route) && (!user ||
         ((route === 'audit' || route === 'users') && !user.roles.includes('Admin HR'))))) {
-    return <div className="boot-screen"><div className="brand-mark">H</div><span>Loading your workspace…</span></div>
+    return <div className="boot-screen"><div className="brand-mark">P</div><span>Loading your workspace…</span></div>
   }
 
   if (route === 'auth') return <><LoginScreen onLogin={handleLogin} notify={notify} /><Toast toast={toast} /></>
@@ -216,7 +216,7 @@ function App() {
 
 function NotFoundPage({ onContinue, isAuthenticated }: { onContinue: () => void; isAuthenticated: boolean }) {
   return <main className="boot-screen">
-    <div className="brand-mark">H</div>
+    <div className="brand-mark">P</div>
     <strong>Page not found</strong>
     <span>The address does not match an available page.</span>
     <button className="button button-primary" onClick={onContinue}>
@@ -319,7 +319,7 @@ function LoginScreen({
     : mode === 'forgot'
       ? 'Enter your work email. If an approved account matches, we will send password reset instructions.'
       : mode === 'reset'
-        ? 'Choose a new password for your Employee Visa Management account.'
+        ? 'Choose a new password for your Permit Tracker account.'
         : 'Enter your work credentials to continue.'
 
   return <div className="auth-layout">
@@ -330,7 +330,7 @@ function LoginScreen({
         <h1>Keep every permit<br /><em>in good standing.</em></h1>
         <p>A clearer view of your workforce, permit timelines and the actions that need attention.</p>
       </div>
-      <div className="auth-foot"><span>Employee Visa Management</span><span>Secure HR workspace</span></div>
+      <div className="auth-foot"><span>Permit Tracker</span><span>Secure HR workspace</span></div>
     </section>
     <section className="auth-panel">
       <div className="auth-form-wrap">
@@ -367,7 +367,7 @@ function LoginScreen({
 }
 
 function Brand() {
-  return <div className="brand"><span className="brand-mark">H</span><span className="brand-copy"><strong>HARVEST</strong><small>PEOPLE SYSTEMS</small></span></div>
+  return <div className="brand"><span className="brand-mark">P</span><span className="brand-copy"><strong>PERMIT</strong><small>TRACKER</small></span></div>
 }
 
 function Workspace({

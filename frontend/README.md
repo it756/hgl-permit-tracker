@@ -1,6 +1,6 @@
-# Employee Visa Management frontend
+# Permit Tracker frontend
 
-React and TypeScript client for the Employee Visa Management API.
+React and TypeScript client for the Permit Tracker API.
 
 ## Run locally
 
