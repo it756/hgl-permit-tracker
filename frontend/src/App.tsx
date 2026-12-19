@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ApiError, apiRequest, downloadFile, resumeSession, setAccessToken, signIn, signOut } from './api'
-import type { ArchivedEmployee, AuditLog, Employee, EmployeeDashboardSummary, ImportPreview, ImportResult, LoginResult, Notification, Page, Proposal, ReminderScanResult, RenewalDecision, Sex, Subsidiary, SyncPreview, User } from './types'
+import type { ArchivedEmployee, AuditLog, BulkProposalReviewResult, Employee, EmployeeDashboardSummary, ImportPreview, ImportResult, LoginResult, Notification, Page, Proposal, ReminderScanResult, RenewalDecision, Sex, Subsidiary, SyncPreview, User } from './types'
 import { label, permitTypes, renewalDecisions, subsidiaries } from './types'
 import './App.css'
 
@@ -195,12 +195,12 @@ function App() {
       isAuthenticated={user !== null}
     />
   }
-  if (loading) return <div className="boot-screen"><div className="brand-mark">H</div><span>Loading your workspace…</span></div>
+  if (loading) return <div className="boot-screen"><div className="brand-mark">P</div><span>Loading your workspace…</span></div>
   if (route === 'root' ||
       (route === 'auth' && user !== null) ||
       (isView(route) && (!user ||
         ((route === 'audit' || route === 'users') && !user.roles.includes('Admin HR'))))) {
-    return <div className="boot-screen"><div className="brand-mark">H</div><span>Loading your workspace…</span></div>
+    return <div className="boot-screen"><div className="brand-mark">P</div><span>Loading your workspace…</span></div>
   }
 
   if (route === 'auth') return <><LoginScreen onLogin={handleLogin} notify={notify} /><Toast toast={toast} /></>
@@ -216,7 +216,7 @@ function App() {
 
 function NotFoundPage({ onContinue, isAuthenticated }: { onContinue: () => void; isAuthenticated: boolean }) {
   return <main className="boot-screen">
-    <div className="brand-mark">H</div>
+    <div className="brand-mark">P</div>
     <strong>Page not found</strong>
     <span>The address does not match an available page.</span>
     <button className="button button-primary" onClick={onContinue}>
@@ -319,7 +319,7 @@ function LoginScreen({
     : mode === 'forgot'
       ? 'Enter your work email. If an approved account matches, we will send password reset instructions.'
       : mode === 'reset'
-        ? 'Choose a new password for your Employee Visa Management account.'
+        ? 'Choose a new password for your Permit Tracker account.'
         : 'Enter your work credentials to continue.'
 
   return <div className="auth-layout">
@@ -330,7 +330,7 @@ function LoginScreen({
         <h1>Keep every permit<br /><em>in good standing.</em></h1>
         <p>A clearer view of your workforce, permit timelines and the actions that need attention.</p>
       </div>
-      <div className="auth-foot"><span>Employee Visa Management</span><span>Secure HR workspace</span></div>
+      <div className="auth-foot"><span>Permit Tracker</span><span>Secure HR workspace</span></div>
     </section>
     <section className="auth-panel">
       <div className="auth-form-wrap">
@@ -367,7 +367,7 @@ function LoginScreen({
 }
 
 function Brand() {
-  return <div className="brand"><span className="brand-mark">H</span><span className="brand-copy"><strong>HARVEST</strong><small>PEOPLE SYSTEMS</small></span></div>
+  return <div className="brand"><span className="brand-mark">P</span><span className="brand-copy"><strong>PERMIT</strong><small>TRACKER</small></span></div>
 }
 
 function Workspace({
@@ -489,9 +489,9 @@ function Overview({ user, unread, onUnreadChange, navigate, notify }: { user: Us
     <div className="stat-grid">
       <StatCard label="Total employees" value={loading || !summary ? '—' : summary.totalEmployees.toLocaleString()} caption="Across your subsidiaries" icon="♙" tone="blue" />
       <StatCard label="Active permits" value={loading || !summary ? '—' : summary.activePermits.toLocaleString()} caption="Valid on their expiry date" icon="✓" tone="green" />
-      <StatCard label="Expiring in 60 days" value={loading || !summary ? '—' : summary.expiringIn60Days.toLocaleString()} caption="Exact 60 day reminder window" icon="◷" tone="amber" />
-      <StatCard label="Expiring in 30 days" value={loading || !summary ? '—' : summary.expiringIn30Days.toLocaleString()} caption="Exact 30 day reminder window" icon="◷" tone="amber" />
-      <StatCard label="Expiring in 14 days" value={loading || !summary ? '—' : summary.expiringIn14Days.toLocaleString()} caption="Exact 14 day reminder window" icon="◷" tone="amber" />
+      <StatCard label="1–14 Days" value={loading || !summary ? '—' : summary.expiringIn1To14Days.toLocaleString()} caption="1 to 14 days remaining · Critical" icon="!" tone="red" onClick={() => { window.sessionStorage.setItem('employeeExpiryRange', 'Days1To14'); navigate('employees') }} />
+      <StatCard label="15–30 Days" value={loading || !summary ? '—' : summary.expiringIn15To30Days.toLocaleString()} caption="15 to 30 days remaining · High priority" icon="◷" tone="amber" onClick={() => { window.sessionStorage.setItem('employeeExpiryRange', 'Days15To30'); navigate('employees') }} />
+      <StatCard label="31–60 Days" value={loading || !summary ? '—' : summary.expiringIn31To60Days.toLocaleString()} caption="31 to 60 days remaining · Upcoming expiry" icon="◷" tone="amber" onClick={() => { window.sessionStorage.setItem('employeeExpiryRange', 'Days31To60'); navigate('employees') }} />
       <StatCard label="Expired permits" value={loading || !summary ? '—' : summary.expiredPermits.toLocaleString()} caption="Follow up required" icon="!" tone="red" />
     </div>
     <div className="overview-grid">
@@ -515,8 +515,8 @@ function greeting() {
   return hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'
 }
 
-function StatCard({ label: title, value, caption, icon, tone }: { label: string; value: string; caption: string; icon: string; tone: string }) {
-  return <div className="surface stat-card"><div className={`stat-icon stat-${tone}`}>{icon}</div><div className="stat-label">{title}</div><div className="stat-value">{value}</div><div className="stat-caption">{caption}</div></div>
+function StatCard({ label: title, value, caption, icon, tone, onClick }: { label: string; value: string; caption: string; icon: string; tone: string; onClick?: () => void }) {
+  return <div className={`surface stat-card${onClick ? ' stat-card-clickable' : ''}`} onClick={onClick} role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined} onKeyDown={onClick ? event => { if (event.key === 'Enter' || event.key === ' ') onClick() } : undefined}><div className={`stat-icon stat-${tone}`}>{icon}</div><div className="stat-label">{title}</div><div className="stat-value">{value}</div><div className="stat-caption">{caption}</div></div>
 }
 
 function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage['tone']) => void }) {
@@ -529,6 +529,11 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'expired'>('all')
+  const [expiryRange, setExpiryRange] = useState<'all' | 'Days1To14' | 'Days15To30' | 'Days31To60'>(() => {
+    const stored = window.sessionStorage.getItem('employeeExpiryRange')
+    window.sessionStorage.removeItem('employeeExpiryRange')
+    return stored === 'Days1To14' || stored === 'Days15To30' || stored === 'Days31To60' ? stored : 'all'
+  })
   const [loading, setLoading] = useState(true)
   const loadRequestId = useRef(0)
   const [dialog, setDialog] = useState<Employee | 'create' | null>(null)
@@ -543,6 +548,7 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
       if (query.trim()) params.set('searchTerm', query.trim())
       if (registerSection === 'active') {
         if (statusFilter !== 'all') params.set('permitStatus', statusFilter === 'active' ? 'Active' : 'Expired')
+        if (expiryRange !== 'all') params.set('expiryRange', expiryRange)
         const result = await apiRequest<Page<Employee>>(`/Employees?${params}`)
         if (requestId !== loadRequestId.current) return
         setEmployees(result.data)
@@ -560,7 +566,7 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
     } finally {
       if (requestId === loadRequestId.current) setLoading(false)
     }
-  }, [page, query, statusFilter, registerSection, notify])
+  }, [page, query, statusFilter, expiryRange, registerSection, notify])
 
   useEffect(() => {
     void load()
@@ -642,7 +648,10 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
         <button type="button" role="tab" aria-selected={registerSection === 'archived'} className={registerSection === 'archived' ? 'active' : ''} onClick={() => { setPage(1); setRegisterSection('archived') }}>Archived employees</button>
       </div>
       <div className="toolbar"><div><strong>{total.toLocaleString()} {registerSection === 'archived' ? 'archived ' : ''}employees</strong>{registerSection === 'active' && <span className="toolbar-sub"> · Employee IDs are assigned automatically</span>}</div><div className="toolbar-controls">
-        {registerSection === 'active' && <label className="permit-status-filter"><span>Permit Status</span><select value={statusFilter} onChange={event => { setPage(1); setStatusFilter(event.target.value as typeof statusFilter) }} aria-label="Permit Status"><option value="all">All</option><option value="active">Active</option><option value="expired">Expired</option></select></label>}
+        {registerSection === 'active' && <>
+          <label className="permit-status-filter"><span>Permit Status</span><select value={statusFilter} onChange={event => { setPage(1); setStatusFilter(event.target.value as typeof statusFilter); setExpiryRange('all') }} aria-label="Permit Status"><option value="all">All</option><option value="active">Active</option><option value="expired">Expired</option></select></label>
+          <label className="permit-status-filter"><span>Expiry Range</span><select value={expiryRange} onChange={event => { setPage(1); setExpiryRange(event.target.value as typeof expiryRange); setStatusFilter('all') }} aria-label="Expiry Range"><option value="all">All ranges</option><option value="Days1To14">1–14 Days</option><option value="Days15To30">15–30 Days</option><option value="Days31To60">31–60 Days</option></select></label>
+        </>}
         <label className="search-box"><span>⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder={registerSection === 'archived' ? 'Search archived employees…' : 'Search employees…'} aria-label={registerSection === 'archived' ? 'Search archived employees' : 'Search employees'} /><kbd>⌘ K</kbd></label>
       </div></div>
       {loading ? <Loading /> : registerSection === 'active'
@@ -728,6 +737,7 @@ function SheetPage({ isAdmin, notify }: { isAdmin: boolean; notify: (text: strin
   const [checking, setChecking] = useState(false)
   const [previewingImport, setPreviewingImport] = useState(false)
   const [applyingImport, setApplyingImport] = useState(false)
+  const [bulkApproving, setBulkApproving] = useState(false)
   const [resolving, setResolving] = useState<string | null>(null)
   const [employeeIds, setEmployeeIds] = useState<Record<string, string>>({})
 
@@ -781,6 +791,52 @@ function SheetPage({ isAdmin, notify }: { isAdmin: boolean; notify: (text: strin
     } catch (error) { notify(errorText(error), 'error') }
   }
 
+  const eligibleBulkProposals = proposals.filter(proposal =>
+    proposal.status === 'PendingReview' &&
+    proposal.type !== 'UnmatchedEmployee' &&
+    proposal.type !== 'MissingEmployee')
+
+  const approveAll = async () => {
+    if (!isAdmin || bulkApproving || eligibleBulkProposals.length === 0) return
+    const confirmed = window.confirm(
+      `Approve all ${eligibleBulkProposals.length} eligible proposals? This may create or update employee records. Missing, unmatched, and proposals requiring further review are excluded.`,
+    )
+    if (!confirmed) return
+
+    setBulkApproving(true)
+    try {
+      const result = await apiRequest<BulkProposalReviewResult>('/employee-sheet-sync/proposals/bulk-review', {
+        method: 'POST',
+        body: JSON.stringify({
+          proposalIds: eligibleBulkProposals.map(proposal => proposal.id),
+          approve: true,
+          reviewNote: null,
+        }),
+      })
+      await loadProposals()
+      if (result.failedCount === 0) {
+        notify(`${result.succeededCount} proposals approved.`)
+      } else {
+        const messages = result.rows
+          .filter(row => !row.isSuccess)
+          .flatMap(row => row.errors)
+          .map(message => message.trim())
+          .filter(Boolean)
+          .slice(0, 2)
+        const details = messages.length > 0 ? ` ${messages.join(' ')}` : ''
+        notify(
+          `Bulk approval completed: ${result.succeededCount} succeeded, ${result.failedCount} failed.${details}`,
+          'error',
+        )
+      }
+    } catch (error) {
+      notify(errorText(error), 'error')
+      await loadProposals()
+    } finally {
+      setBulkApproving(false)
+    }
+  }
+
   const resolveProposal = async (proposal: Proposal) => {
     const employeeId = employeeIds[proposal.id]?.trim()
     if (!employeeId) { notify('Enter the correct employee ID first.', 'error'); return }
@@ -804,7 +860,7 @@ function SheetPage({ isAdmin, notify }: { isAdmin: boolean; notify: (text: strin
       {preview && <div className="surface sheet-count"><span className="count-label">Last check · rows</span><strong>{preview.dataRowCount}</strong><span className="count-sub">{preview.modifiedCount} modified · {preview.unmatchedCount} unmatched</span></div>}
     </div>
     {preview && <div className="preview-ribbon"><span>✓</span><div><strong>Latest sheet check finished</strong><small>{preview.createdProposalCount} proposals created, {preview.flaggedForReviewCount} flagged for review · {preview.unchangedCount} unchanged rows</small></div></div>}
-    <section className="surface proposals-panel"><div className="panel-heading"><div><h2>Change proposals</h2><p>Review detected changes before they update employee records.</p></div><span className="count-pill">{pending.length} pending</span></div>
+    <section className="surface proposals-panel"><div className="panel-heading"><div><h2>Change proposals</h2><p>Review detected changes before they update employee records.</p></div><div className="proposal-heading-actions"><span className="count-pill">{pending.length} pending</span>{isAdmin && <button className="button button-primary button-small" onClick={() => void approveAll()} disabled={bulkApproving || loading || eligibleBulkProposals.length === 0}>{bulkApproving ? 'Approving…' : `Approve All (${eligibleBulkProposals.length})`}</button>}</div></div>
       {loading ? <Loading /> : proposals.length === 0 ? <EmptyState title="No sheet proposals yet" description="Run a check to compare the connected Google Sheet with employee records." action={<button className="button button-secondary" onClick={checkSheet}>Check sheet</button>} /> : <div className="proposal-list">{proposals.map(proposal => <ProposalCard key={proposal.id} proposal={proposal} isAdmin={isAdmin} employeeId={employeeIds[proposal.id] ?? ''} onEmployeeId={value => setEmployeeIds(current => ({ ...current, [proposal.id]: value }))} onReview={action => void review(proposal, action)} onResolve={() => void resolveProposal(proposal)} resolving={resolving === proposal.id} />)}</div>}
     </section>
   </>

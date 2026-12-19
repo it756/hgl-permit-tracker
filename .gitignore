@@ -36,3 +36,8 @@ src/EmployeeVisaManagement.Api/appsettings*.json
 *.pem
 *.key
 *.p12
+
+staging-migrations.sql
+
+# Local diff review files
+final-diff-review.txt

@@ -5,5 +5,6 @@ public enum EmployeeSheetProposalType
     ModifiedEmployee,
     NewEmployeeCandidate,
     MissingEmployee,
-    UnmatchedEmployee
+    UnmatchedEmployee,
+    NewEmployeeWithExistingId
 }

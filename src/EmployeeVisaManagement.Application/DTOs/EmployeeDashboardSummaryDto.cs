@@ -4,7 +4,7 @@ namespace EmployeeVisaManagement.Application.DTOs;
 public sealed record EmployeeDashboardSummaryDto(
     int TotalEmployees,
     int ActivePermits,
-    int ExpiringIn60Days,
-    int ExpiringIn30Days,
-    int ExpiringIn14Days,
+    int ExpiringIn1To14Days,
+    int ExpiringIn15To30Days,
+    int ExpiringIn31To60Days,
     int ExpiredPermits);

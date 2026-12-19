@@ -38,6 +38,7 @@ public class GetAllEmployeesQueryHandler(
                 request.PageSize,
                 request.SearchTerm,
                 request.PermitStatus,
+                request.ExpiryRange,
                 today,
                 cancellationToken);
 

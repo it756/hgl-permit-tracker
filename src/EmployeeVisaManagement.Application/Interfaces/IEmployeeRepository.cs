@@ -24,6 +24,9 @@ public interface IEmployeeRepository
     Task<List<Employee>> GetAllAsync(
         CancellationToken cancellationToken);
 
+    Task<List<Employee>> GetAllIncludingArchivedAsync(
+        CancellationToken cancellationToken);
+
     Task UpdateAsync(
     Employee employee,
     CancellationToken cancellationToken);
@@ -37,6 +40,7 @@ public interface IEmployeeRepository
     int pageSize,
     string? searchTerm,
     PermitStatus? permitStatus,
+    PermitExpiryRange? expiryRange,
     DateOnly today,
     CancellationToken cancellationToken);
 

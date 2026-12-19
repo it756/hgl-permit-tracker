@@ -9,4 +9,8 @@ public interface IEmployeeSheetProposalRepository
     Task AddAsync(EmployeeSheetProposal proposal, CancellationToken cancellationToken);
     Task SaveChangesAsync(CancellationToken cancellationToken);
     Task AddAuditLogAsync(AuditLog auditLog, CancellationToken cancellationToken);
+    Task SaveDecisionWithAuditAsync(
+        EmployeeSheetProposal proposal,
+        AuditLog auditLog,
+        CancellationToken cancellationToken);
 }

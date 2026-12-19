@@ -189,6 +189,15 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
             .ToListAsync(cancellationToken);
     }
 
+    public Task<List<Employee>> GetAllIncludingArchivedAsync(
+        CancellationToken cancellationToken)
+    {
+        return context.Employees
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task UpdateAsync(
         Employee employee,
         CancellationToken cancellationToken)
@@ -215,6 +224,7 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
     int pageSize,
     string? searchTerm,
     PermitStatus? permitStatus,
+    PermitExpiryRange? expiryRange,
     DateOnly today,
     CancellationToken cancellationToken)
     {
@@ -228,6 +238,25 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
             null => query,
             _ => query
         };
+
+        var expiryRangeFrom = expiryRange switch
+        {
+            PermitExpiryRange.Days1To14 => today.AddDays(1),
+            PermitExpiryRange.Days15To30 => today.AddDays(15),
+            PermitExpiryRange.Days31To60 => today.AddDays(31),
+            _ => (DateOnly?)null
+        };
+        var expiryRangeTo = expiryRange switch
+        {
+            PermitExpiryRange.Days1To14 => today.AddDays(14),
+            PermitExpiryRange.Days15To30 => today.AddDays(30),
+            PermitExpiryRange.Days31To60 => today.AddDays(60),
+            _ => (DateOnly?)null
+        };
+        if (expiryRangeFrom.HasValue)
+            query = query.Where(employee =>
+                employee.PermitExpiryDate >= expiryRangeFrom &&
+                employee.PermitExpiryDate <= expiryRangeTo);
 
         if (!string.IsNullOrWhiteSpace(searchTerm))
         {
@@ -320,9 +349,12 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
         DateOnly today,
         CancellationToken cancellationToken)
     {
-        var expiryIn60Days = today.AddDays(60);
-        var expiryIn30Days = today.AddDays(30);
-        var expiryIn14Days = today.AddDays(14);
+        var expiryIn14From = today.AddDays(1);
+        var expiryIn14To = today.AddDays(14);
+        var expiryIn30From = today.AddDays(15);
+        var expiryIn30To = today.AddDays(30);
+        var expiryIn60From = today.AddDays(31);
+        var expiryIn60To = today.AddDays(60);
 
         return await context.Employees
             .GroupBy(_ => 1)
@@ -331,9 +363,15 @@ public class EmployeeRepository(ApplicationDbContext context) : IEmployeeReposit
                 group.Count(employee =>
                     employee.PermitExpiryDate.HasValue &&
                     employee.PermitExpiryDate.Value >= today),
-                group.Count(employee => employee.PermitExpiryDate == expiryIn60Days),
-                group.Count(employee => employee.PermitExpiryDate == expiryIn30Days),
-                group.Count(employee => employee.PermitExpiryDate == expiryIn14Days),
+                group.Count(employee =>
+                    employee.PermitExpiryDate >= expiryIn14From &&
+                    employee.PermitExpiryDate <= expiryIn14To),
+                group.Count(employee =>
+                    employee.PermitExpiryDate >= expiryIn30From &&
+                    employee.PermitExpiryDate <= expiryIn30To),
+                group.Count(employee =>
+                    employee.PermitExpiryDate >= expiryIn60From &&
+                    employee.PermitExpiryDate <= expiryIn60To),
                 group.Count(employee =>
                     employee.PermitExpiryDate.HasValue &&
                     employee.PermitExpiryDate.Value < today)))

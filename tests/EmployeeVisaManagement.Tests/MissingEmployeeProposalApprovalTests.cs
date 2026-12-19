@@ -78,6 +78,15 @@ public sealed class MissingEmployeeProposalApprovalTests
             AuditLogs.Add(auditLog);
             return Task.CompletedTask;
         }
+
+        public Task SaveDecisionWithAuditAsync(
+            EmployeeSheetProposal proposal,
+            AuditLog auditLog,
+            CancellationToken cancellationToken)
+        {
+            AuditLogs.Add(auditLog);
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class TestEmployeeRepository(Employee employee) : IEmployeeRepository
@@ -100,6 +109,9 @@ public sealed class MissingEmployeeProposalApprovalTests
         public Task<List<Employee>> GetAllAsync(CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
+        public Task<List<Employee>> GetAllIncludingArchivedAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(new List<Employee> { employee });
+
         public Task UpdateAsync(Employee item, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
@@ -116,6 +128,7 @@ public sealed class MissingEmployeeProposalApprovalTests
             int pageSize,
             string? searchTerm,
             PermitStatus? permitStatus,
+            PermitExpiryRange? expiryRange,
             DateOnly today,
             CancellationToken cancellationToken) =>
             throw new NotSupportedException();
