@@ -161,6 +161,11 @@ public sealed class VisaExpiryNotificationWorkflowPostgreSqlTests
         Assert.Contains("EMP-1", sender.Messages[0].Body);
         Assert.Contains("EMP-2", sender.Messages[0].Body);
         Assert.Equal("Visa Expiry Reminder: 31\u201360 Days", sender.Messages[0].Subject);
+        Assert.Contains("The following employees have permits expiring in the next 60 days.", sender.Messages[0].Body);
+        Assert.DoesNotContain("days remaining", sender.Messages[0].Body);
+        Assert.Contains("<th>Employee ID</th>", sender.Messages[0].Body);
+        Assert.Contains("<strong>Total Employees:</strong> 2", sender.Messages[0].Body);
+        Assert.Contains("Open the employee register", sender.Messages[0].Body);
         Assert.Equal(2, await context.Notifications.CountAsync(item =>
             item.DeliveryStatus == "Sent"));
     }
@@ -181,11 +186,21 @@ public sealed class VisaExpiryNotificationWorkflowPostgreSqlTests
         await service.ProcessVisaExpiryRemindersAsync(today, CancellationToken.None);
 
         Assert.Equal(2, sender.Attempts);
+        var range15Email = Assert.Single(sender.Messages, message => message.Subject == "Visa Expiry Reminder: 15\u201330 Days");
+        Assert.Contains("The following employees have permits expiring in the next 30 days.", range15Email.Body);
+        Assert.DoesNotContain("days remaining", range15Email.Body);
         Assert.Contains(await context.Notifications.Select(item => item.DeliveryStatus).ToListAsync(),
             status => status == "Failed");
 
         await service.ProcessVisaExpiryRemindersAsync(today, CancellationToken.None);
         Assert.Equal(3, sender.Attempts);
+        Assert.Equal(2, sender.Messages.Count);
+        var range31Email = Assert.Single(sender.Messages, message => message.Subject == "Visa Expiry Reminder: 31\u201360 Days");
+        Assert.Contains("The following employees have permits expiring in the next 60 days.", range31Email.Body);
+        Assert.DoesNotContain("days remaining", range31Email.Body);
+        range15Email = Assert.Single(sender.Messages, message => message.Subject == "Visa Expiry Reminder: 15\u201330 Days");
+        Assert.Contains("The following employees have permits expiring in the next 30 days.", range15Email.Body);
+        Assert.DoesNotContain("days remaining", range15Email.Body);
         Assert.All(await context.Notifications.ToListAsync(),
             item => Assert.Equal("Sent", item.DeliveryStatus));
     }

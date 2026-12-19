@@ -1,4 +1,4 @@
-using EmployeeVisaManagement.Application.Interfaces;
+﻿using EmployeeVisaManagement.Application.Interfaces;
 using EmployeeVisaManagement.Domain.Entities;
 using EmployeeVisaManagement.Domain.Enums;
 using EmployeeVisaManagement.Infrastructure.Data;
@@ -249,7 +249,7 @@ public sealed class NotificationService(
                     subject,
                     () => eventName == "expired-today"
                         ? BuildExpiredTodayEmail(employeesForEmail)
-                        : BuildRangeVisaExpiryEmail(eventName, today, employeesForEmail),
+                        : BuildRangeVisaExpiryEmail(eventName, employeesForEmail),
                     $"visa-expiry-{eventName}",
                     cancellationToken);
 
@@ -660,22 +660,16 @@ public sealed class NotificationService(
         }
     }
 
-    private string BuildRangeVisaExpiryEmail(string eventName, DateOnly today, IEnumerable<Employee> employees)
+    private string BuildRangeVisaExpiryEmail(string eventName, IEnumerable<Employee> employees)
     {
-        var range = eventName switch
+        var (range, description) = eventName switch
         {
-            "31-60" => "31–60 days",
-            "15-30" => "15–30 days",
-            "1-14" => "1–14 days",
-            _ => "upcoming"
+            "31-60" => ("31\u201360 days", "The following employees have permits expiring in the next 60 days."),
+            "15-30" => ("15\u201330 days", "The following employees have permits expiring in the next 30 days."),
+            "1-14" => ("1\u201314 days", "The following employees have permits expiring in the next 14 days."),
+            _ => ("upcoming", "The following employees have upcoming permit expiries.")
         };
         var employeeList = employees.ToList();
-        var description = $"The following employee(s) have permits in the {range} notification range.";
-        foreach (var employee in employeeList)
-        {
-            var daysRemaining = employee.PermitExpiryDate!.Value.DayNumber - today.DayNumber;
-            description += $" {employee.FullName} has {daysRemaining} day{(daysRemaining == 1 ? "" : "s")} remaining.";
-        }
         return BuildPermitEmail($"Visa Expiry Reminder: {range}", description, employeeList, "employees");
     }
 
