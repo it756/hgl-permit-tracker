@@ -489,9 +489,9 @@ function Overview({ user, unread, onUnreadChange, navigate, notify }: { user: Us
     <div className="stat-grid">
       <StatCard label="Total employees" value={loading || !summary ? '—' : summary.totalEmployees.toLocaleString()} caption="Across your subsidiaries" icon="♙" tone="blue" />
       <StatCard label="Active permits" value={loading || !summary ? '—' : summary.activePermits.toLocaleString()} caption="Valid on their expiry date" icon="✓" tone="green" />
-      <StatCard label="Expiring in 60 days" value={loading || !summary ? '—' : summary.expiringIn60Days.toLocaleString()} caption="Exact 60 day reminder window" icon="◷" tone="amber" />
-      <StatCard label="Expiring in 30 days" value={loading || !summary ? '—' : summary.expiringIn30Days.toLocaleString()} caption="Exact 30 day reminder window" icon="◷" tone="amber" />
-      <StatCard label="Expiring in 14 days" value={loading || !summary ? '—' : summary.expiringIn14Days.toLocaleString()} caption="Exact 14 day reminder window" icon="◷" tone="amber" />
+      <StatCard label="1–14 Days" value={loading || !summary ? '—' : summary.expiringIn1To14Days.toLocaleString()} caption="1 to 14 days remaining · Critical" icon="!" tone="red" onClick={() => { window.sessionStorage.setItem('employeeExpiryRange', 'Days1To14'); navigate('employees') }} />
+      <StatCard label="15–30 Days" value={loading || !summary ? '—' : summary.expiringIn15To30Days.toLocaleString()} caption="15 to 30 days remaining · High priority" icon="◷" tone="amber" onClick={() => { window.sessionStorage.setItem('employeeExpiryRange', 'Days15To30'); navigate('employees') }} />
+      <StatCard label="31–60 Days" value={loading || !summary ? '—' : summary.expiringIn31To60Days.toLocaleString()} caption="31 to 60 days remaining · Upcoming expiry" icon="◷" tone="amber" onClick={() => { window.sessionStorage.setItem('employeeExpiryRange', 'Days31To60'); navigate('employees') }} />
       <StatCard label="Expired permits" value={loading || !summary ? '—' : summary.expiredPermits.toLocaleString()} caption="Follow up required" icon="!" tone="red" />
     </div>
     <div className="overview-grid">
@@ -515,8 +515,8 @@ function greeting() {
   return hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'
 }
 
-function StatCard({ label: title, value, caption, icon, tone }: { label: string; value: string; caption: string; icon: string; tone: string }) {
-  return <div className="surface stat-card"><div className={`stat-icon stat-${tone}`}>{icon}</div><div className="stat-label">{title}</div><div className="stat-value">{value}</div><div className="stat-caption">{caption}</div></div>
+function StatCard({ label: title, value, caption, icon, tone, onClick }: { label: string; value: string; caption: string; icon: string; tone: string; onClick?: () => void }) {
+  return <div className={`surface stat-card${onClick ? ' stat-card-clickable' : ''}`} onClick={onClick} role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined} onKeyDown={onClick ? event => { if (event.key === 'Enter' || event.key === ' ') onClick() } : undefined}><div className={`stat-icon stat-${tone}`}>{icon}</div><div className="stat-label">{title}</div><div className="stat-value">{value}</div><div className="stat-caption">{caption}</div></div>
 }
 
 function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage['tone']) => void }) {
@@ -529,6 +529,11 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'expired'>('all')
+  const [expiryRange, setExpiryRange] = useState<'all' | 'Days1To14' | 'Days15To30' | 'Days31To60'>(() => {
+    const stored = window.sessionStorage.getItem('employeeExpiryRange')
+    window.sessionStorage.removeItem('employeeExpiryRange')
+    return stored === 'Days1To14' || stored === 'Days15To30' || stored === 'Days31To60' ? stored : 'all'
+  })
   const [loading, setLoading] = useState(true)
   const loadRequestId = useRef(0)
   const [dialog, setDialog] = useState<Employee | 'create' | null>(null)
@@ -543,6 +548,7 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
       if (query.trim()) params.set('searchTerm', query.trim())
       if (registerSection === 'active') {
         if (statusFilter !== 'all') params.set('permitStatus', statusFilter === 'active' ? 'Active' : 'Expired')
+        if (expiryRange !== 'all') params.set('expiryRange', expiryRange)
         const result = await apiRequest<Page<Employee>>(`/Employees?${params}`)
         if (requestId !== loadRequestId.current) return
         setEmployees(result.data)
@@ -560,7 +566,7 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
     } finally {
       if (requestId === loadRequestId.current) setLoading(false)
     }
-  }, [page, query, statusFilter, registerSection, notify])
+  }, [page, query, statusFilter, expiryRange, registerSection, notify])
 
   useEffect(() => {
     void load()
@@ -642,7 +648,10 @@ function EmployeesPage({ notify }: { notify: (text: string, tone?: ToastMessage[
         <button type="button" role="tab" aria-selected={registerSection === 'archived'} className={registerSection === 'archived' ? 'active' : ''} onClick={() => { setPage(1); setRegisterSection('archived') }}>Archived employees</button>
       </div>
       <div className="toolbar"><div><strong>{total.toLocaleString()} {registerSection === 'archived' ? 'archived ' : ''}employees</strong>{registerSection === 'active' && <span className="toolbar-sub"> · Employee IDs are assigned automatically</span>}</div><div className="toolbar-controls">
-        {registerSection === 'active' && <label className="permit-status-filter"><span>Permit Status</span><select value={statusFilter} onChange={event => { setPage(1); setStatusFilter(event.target.value as typeof statusFilter) }} aria-label="Permit Status"><option value="all">All</option><option value="active">Active</option><option value="expired">Expired</option></select></label>}
+        {registerSection === 'active' && <>
+          <label className="permit-status-filter"><span>Permit Status</span><select value={statusFilter} onChange={event => { setPage(1); setStatusFilter(event.target.value as typeof statusFilter); setExpiryRange('all') }} aria-label="Permit Status"><option value="all">All</option><option value="active">Active</option><option value="expired">Expired</option></select></label>
+          <label className="permit-status-filter"><span>Expiry Range</span><select value={expiryRange} onChange={event => { setPage(1); setExpiryRange(event.target.value as typeof expiryRange); setStatusFilter('all') }} aria-label="Expiry Range"><option value="all">All ranges</option><option value="Days1To14">1–14 Days</option><option value="Days15To30">15–30 Days</option><option value="Days31To60">31–60 Days</option></select></label>
+        </>}
         <label className="search-box"><span>⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder={registerSection === 'archived' ? 'Search archived employees…' : 'Search employees…'} aria-label={registerSection === 'archived' ? 'Search archived employees' : 'Search employees'} /><kbd>⌘ K</kbd></label>
       </div></div>
       {loading ? <Loading /> : registerSection === 'active'

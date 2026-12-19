@@ -10,5 +10,6 @@ public record GetAllEmployeesQuery(
     int PageNumber = 1,
     int PageSize = 10,
     string? SearchTerm = null,
-    PermitStatus? PermitStatus = null
+    PermitStatus? PermitStatus = null,
+    PermitExpiryRange? ExpiryRange = null
 ) : IRequest<Result<PaginatedResponse<EmployeeDto>>>;

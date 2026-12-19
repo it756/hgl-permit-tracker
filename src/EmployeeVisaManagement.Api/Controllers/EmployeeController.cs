@@ -165,13 +165,15 @@ public class EmployeesController(
         [FromQuery] int pageSize = 10,
         [FromQuery] string? searchTerm = null,
         [FromQuery] PermitStatus? permitStatus = null,
+        [FromQuery] PermitExpiryRange? expiryRange = null,
         CancellationToken cancellationToken = default)
     {
         var query = new GetAllEmployeesQuery(
             page,
             pageSize,
             searchTerm,
-            permitStatus);
+            permitStatus,
+            expiryRange);
 
         var result = await mediator.Send(query, cancellationToken);
 

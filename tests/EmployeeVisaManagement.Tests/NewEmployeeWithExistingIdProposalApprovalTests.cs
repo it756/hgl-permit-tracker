@@ -698,6 +698,7 @@ public sealed class NewEmployeeWithExistingIdProposalApprovalTests
             int pageSize,
             string? searchTerm,
             PermitStatus? permitStatus,
+            PermitExpiryRange? expiryRange,
             DateOnly today,
             CancellationToken cancellationToken) =>
             Task.FromResult((employees, employees.Count));

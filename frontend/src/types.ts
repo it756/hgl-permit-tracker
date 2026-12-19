@@ -52,9 +52,9 @@ export type Page<T> = { data: T[]; page: number; pageSize: number; totalCount: n
 export type EmployeeDashboardSummary = {
   totalEmployees: number
   activePermits: number
-  expiringIn60Days: number
-  expiringIn30Days: number
-  expiringIn14Days: number
+  expiringIn1To14Days: number
+  expiringIn15To30Days: number
+  expiringIn31To60Days: number
   expiredPermits: number
 }
 export type Notification = { id: string; type: string; title: string; message: string; createdAt: string; readAt: string | null }

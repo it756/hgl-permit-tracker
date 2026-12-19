@@ -1,5 +1,6 @@
 using EmployeeVisaManagement.Application.Interfaces;
 using EmployeeVisaManagement.Domain.Entities;
+using EmployeeVisaManagement.Domain.Enums;
 using EmployeeVisaManagement.Infrastructure.Data;
 using EmployeeVisaManagement.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
@@ -9,6 +10,7 @@ using Microsoft.Extensions.Options;
 using System.Diagnostics;
 using System.Net;
 using System.Text;
+using Npgsql;
 
 namespace EmployeeVisaManagement.Infrastructure.Services;
 
@@ -16,10 +18,9 @@ public sealed class NotificationService(
     ApplicationDbContext context,
     INotificationEmailSender emailSender,
     IOptions<NotificationEmailOptions> emailOptions,
-    ILogger<NotificationService> logger) : INotificationService
+    ILogger<NotificationService> logger,
+    Func<CancellationToken, Task>? afterVisaExpiryClaim = null) : INotificationService
 {
-    private static readonly int[] ReminderDays = [60, 30, 14];
-
     public async Task NotifySyncFailureAsync(Guid syncRunId, string message, CancellationToken cancellationToken)
     {
         var startedAt = Stopwatch.GetTimestamp();
@@ -52,116 +53,233 @@ public sealed class NotificationService(
             .ToListAsync(cancellationToken);
         var employees = await context.Employees.Where(employee => employee.PermitExpiryDate != null)
             .ToListAsync(cancellationToken);
-        var reminders = employees
-            .Where(employee => employee.PermitExpiryDate.HasValue)
-            .Select(employee => new
-            {
-                Employee = employee,
-                DaysRemaining = employee.PermitExpiryDate!.Value.DayNumber - today.DayNumber
-            })
-            .Where(item => ReminderDays.Contains(item.DaysRemaining))
-            .GroupBy(item => item.DaysRemaining);
-        var expiredEmployees = employees
-            .Where(employee => employee.PermitExpiryDate < today)
-            .ToList();
-        var matchedEmployeeCount = reminders.Sum(group => group.Count()) + expiredEmployees.Count;
+        var matchedEmployeeCount = 0;
 
-        foreach (var reminderGroup in reminders)
+        foreach (var employee in employees)
+        {
+            var eventName = PermitExpiryRangeResolver.ResolveNotificationEvent(employee.PermitExpiryDate, today);
+            if (eventName is null)
+                continue;
+
+            matchedEmployeeCount++;
+            foreach (var user in users)
+            {
+                if (string.IsNullOrWhiteSpace(user.Email))
+                    continue;
+
+                var key = $"visa-expiry:{employee.Id}:{employee.PermitExpiryDate:yyyy-MM-dd}:{eventName}:{user.Id}";
+                if (await EnsureVisaExpiryNotificationAsync(
+                    employee,
+                    user,
+                    eventName,
+                    key,
+                    cancellationToken))
+                    createdCount++;
+            }
+        }
+
+        foreach (var eventName in new[] { "31-60", "15-30", "1-14", "expired-today" })
         {
             foreach (var user in users)
             {
-                var groupNotifications = new List<(Employee Employee, Notification Notification)>();
-                foreach (var item in reminderGroup)
-                {
-                    var employee = item.Employee;
-                    var key = $"visa-expiry:{employee.Id}:{employee.PermitExpiryDate:yyyy-MM-dd}:{reminderGroup.Key}:{user.Id}";
-                    var notification = await context.Set<Notification>().FirstOrDefaultAsync(
-                        value => value.DeduplicationKey == key, cancellationToken);
-                    if (notification is null)
-                    {
-                        notification = NewNotification(user.Id, "VisaExpiry",
-                            $"Permit expires in {reminderGroup.Key} days",
-                            $"{employee.FullName} ({employee.EmployeeId}) has a permit expiring on {employee.PermitExpiryDate:yyyy-MM-dd}.", key);
-                        context.Add(notification);
-                        createdCount++;
-                    }
+                if (string.IsNullOrWhiteSpace(user.Email))
+                    continue;
 
-                    groupNotifications.Add((employee, notification));
+                var claimId = await ClaimPendingVisaExpiryNotificationsAsync(
+                    user.Id,
+                    eventName,
+                    today,
+                    cancellationToken);
+                if (!claimId.HasValue)
+                    continue;
+
+                // Deterministic boundary for integration tests; production leaves this unset.
+                if (afterVisaExpiryClaim is not null)
+                    await afterVisaExpiryClaim(cancellationToken);
+
+                var claimed = await context.Set<Notification>()
+                    .AsNoTracking()
+                    .Where(notification =>
+                        notification.UserId == user.Id &&
+                        notification.ClaimId == claimId &&
+                        notification.DeliveryStatus == "Processing")
+                    .ToListAsync(cancellationToken);
+                if (claimed.Count == 0)
+                    continue;
+
+                var employeeIds = claimed
+                    .Select(notification => TryParseVisaExpiryKey(notification.DeduplicationKey)?.EmployeeId)
+                    .Where(id => id.HasValue)
+                    .Select(id => id!.Value)
+                    .Distinct()
+                    .ToHashSet();
+                var employeesForEmail = await context.Employees
+                    .AsNoTracking()
+                    .Where(employee => employeeIds.Contains(employee.Id))
+                    .ToListAsync(cancellationToken);
+                // Keep this unfiltered set for distinguishing stale employees from orphans.
+                var resolvedEmployeeRecords = employeesForEmail;
+                var claimedNotifications = await context.Set<Notification>()
+                    .Where(notification => notification.ClaimId == claimId)
+                    .ToListAsync(cancellationToken);
+                var resolvedNotifications = claimedNotifications
+                    .Where(notification =>
+                    {
+                        var key = TryParseVisaExpiryKey(notification.DeduplicationKey);
+                        if (!key.HasValue ||
+                            !resolvedEmployeeRecords.Any(employee => employee.Id == key.Value.EmployeeId))
+                            return false;
+                        var employee = resolvedEmployeeRecords.Single(item => item.Id == key.Value.EmployeeId);
+                        return employee.PermitExpiryDate == key.Value.ExpiryDate &&
+                            PermitExpiryRangeResolver.ResolveNotificationEvent(employee.PermitExpiryDate, today) == key.Value.EventName &&
+                            key.Value.EventName == eventName &&
+                            notification.DeliveryStatus == "Processing";
+                    })
+                    .ToList();
+                var resolvedEmployeeIds = resolvedNotifications
+                    .Select(notification => TryParseVisaExpiryKey(notification.DeduplicationKey)?.EmployeeId)
+                    .Where(id => id.HasValue)
+                    .Select(id => id!.Value)
+                    .ToHashSet();
+                employeesForEmail = employeesForEmail
+                    .Where(employee => resolvedEmployeeIds.Contains(employee.Id))
+                    .ToList();
+                var unresolvedNotifications = claimedNotifications
+                    .Except(resolvedNotifications)
+                    .ToList();
+                var orphanedNotifications = unresolvedNotifications
+                    .Where(notification =>
+                    {
+                        var key = TryParseVisaExpiryKey(notification.DeduplicationKey);
+                        return !key.HasValue ||
+                            !resolvedEmployeeRecords.Any(employee => employee.Id == key.Value.EmployeeId);
+                    })
+                    .ToList();
+                var supersededNotifications = unresolvedNotifications
+                    .Except(orphanedNotifications)
+                    .ToList();
+
+                if (orphanedNotifications.Count > 0)
+                {
+                    foreach (var notification in orphanedNotifications)
+                    {
+                        notification.DeliveryStatus = "Pending";
+                        notification.ClaimId = null;
+                        notification.ClaimedAt = null;
+                        notification.LeaseUntil = null;
+                        notification.LastFailure = "No matching employee records were available";
+                    }
+                    await context.SaveChangesAsync(cancellationToken);
                 }
 
-                await context.SaveChangesAsync(cancellationToken);
+                if (supersededNotifications.Count > 0)
+                {
+                    foreach (var notification in supersededNotifications)
+                    {
+                        if (notification.DeliveryStatus == "Sent" || notification.EmailSentAt.HasValue)
+                            continue;
+                        notification.DeliveryStatus = "Superseded";
+                        notification.ClaimId = null;
+                        notification.ClaimedAt = null;
+                        notification.LeaseUntil = null;
+                        notification.LastFailure = "Superseded by permit expiry date change";
+                    }
+                    await context.SaveChangesAsync(cancellationToken);
+                }
 
-                var pendingEmails = groupNotifications
-                    .Where(item => item.Notification.EmailSentAt is null)
-                    .ToList();
-                if (pendingEmails.Count == 0 || string.IsNullOrWhiteSpace(user.Email)) continue;
+                if (resolvedNotifications.Count == 0)
+                    continue;
+
+                // Re-read immediately before rendering/sending. AsNoTracking bypasses any
+                // employee instances already tracked by the scan's DbContext.
+                var currentEmployees = await context.Employees.AsNoTracking()
+                    .Where(employee => resolvedEmployeeIds.Contains(employee.Id))
+                    .ToDictionaryAsync(employee => employee.Id, cancellationToken);
+                var stillValidNotifications = new List<Notification>();
+                var stillValidEmployeeIds = new HashSet<Guid>();
+                foreach (var notification in resolvedNotifications)
+                {
+                    var key = TryParseVisaExpiryKey(notification.DeduplicationKey);
+                    if (key.HasValue && currentEmployees.TryGetValue(key.Value.EmployeeId, out var employee) &&
+                        employee.PermitExpiryDate == key.Value.ExpiryDate &&
+                        key.Value.EventName == eventName &&
+                        PermitExpiryRangeResolver.ResolveNotificationEvent(employee.PermitExpiryDate, today) == key.Value.EventName &&
+                        notification.DeliveryStatus == "Processing" && notification.ClaimId == claimId)
+                    {
+                        stillValidNotifications.Add(notification);
+                        stillValidEmployeeIds.Add(employee.Id);
+                    }
+                    else if (key.HasValue && currentEmployees.ContainsKey(key.Value.EmployeeId))
+                    {
+                        notification.DeliveryStatus = "Superseded";
+                        notification.ClaimId = null;
+                        notification.ClaimedAt = null;
+                        notification.LeaseUntil = null;
+                        notification.LastFailure = "Superseded by permit expiry date change";
+                    }
+                    else
+                    {
+                        notification.DeliveryStatus = "Pending";
+                        notification.ClaimId = null;
+                        notification.ClaimedAt = null;
+                        notification.LeaseUntil = null;
+                        notification.LastFailure = "No matching employee records were available";
+                    }
+                }
+                if (stillValidNotifications.Count != resolvedNotifications.Count)
+                    await context.SaveChangesAsync(cancellationToken);
+                resolvedNotifications = stillValidNotifications;
+                employeesForEmail = currentEmployees.Values
+                    .Where(employee => stillValidEmployeeIds.Contains(employee.Id)).ToList();
+                if (resolvedNotifications.Count == 0)
+                    continue;
 
                 emailAttemptCount++;
-                var reminderDays = reminderGroup.Key;
-                var subject = $"Permit expiry reminder - next {reminderDays} days";
+                var subject = eventName switch
+                {
+                    "31-60" => "Visa Expiry Reminder: 31–60 Days",
+                    "15-30" => "Visa Expiry Reminder: 15–30 Days",
+                    "1-14" => "Urgent Visa Expiry Reminder: 1–14 Days",
+                    "expired-today" => "Permit Expired Today",
+                    _ => "Permit expiry notification"
+                };
                 var emailSent = await TrySendEmailAsync(
                     user.Id,
                     user.Email,
                     subject,
-                    () => BuildVisaExpiryEmail(reminderDays, pendingEmails.Select(item => item.Employee)),
-                    "visa-expiry-reminder",
+                    () => eventName == "expired-today"
+                        ? BuildExpiredTodayEmail(employeesForEmail)
+                        : BuildRangeVisaExpiryEmail(eventName, today, employeesForEmail),
+                    $"visa-expiry-{eventName}",
                     cancellationToken);
+
                 if (emailSent)
                 {
                     var sentAt = DateTimeOffset.UtcNow;
-                    foreach (var item in pendingEmails)
-                        item.Notification.EmailSentAt = sentAt;
-                    await context.SaveChangesAsync(cancellationToken);
+                    foreach (var notification in resolvedNotifications)
+                    {
+                        notification.DeliveryStatus = "Sent";
+                        notification.EmailSentAt = sentAt;
+                        notification.LastFailure = null;
+                        notification.ClaimId = null;
+                        notification.LeaseUntil = null;
+                    }
                     emailSentCount++;
                 }
-                else emailFailureCount++;
-            }
-        }
-
-        foreach (var user in users)
-        {
-            var groupNotifications = new List<(Employee Employee, Notification Notification)>();
-            foreach (var employee in expiredEmployees)
-            {
-                var key = $"visa-expired:{employee.Id}:{employee.PermitExpiryDate:yyyy-MM-dd}:{user.Id}";
-                var notification = await context.Set<Notification>().FirstOrDefaultAsync(
-                    value => value.DeduplicationKey == key, cancellationToken);
-                if (notification is null)
+                else
                 {
-                    notification = NewNotification(user.Id, "VisaExpired",
-                        "Permit has expired",
-                        $"{employee.FullName} ({employee.EmployeeId}) has a permit that expired on {employee.PermitExpiryDate:yyyy-MM-dd}.",
-                        key);
-                    context.Add(notification);
-                    createdCount++;
+                    foreach (var notification in resolvedNotifications)
+                    {
+                        notification.DeliveryStatus = "Failed";
+                        notification.FailureCount++;
+                        notification.LastFailure = "Email delivery failed";
+                        notification.ClaimId = null;
+                        notification.LeaseUntil = null;
+                    }
+                    emailFailureCount++;
                 }
-
-                groupNotifications.Add((employee, notification));
-            }
-
-            await context.SaveChangesAsync(cancellationToken);
-            var pendingEmails = groupNotifications
-                .Where(item => item.Notification.EmailSentAt is null)
-                .ToList();
-            if (pendingEmails.Count == 0 || string.IsNullOrWhiteSpace(user.Email)) continue;
-
-            emailAttemptCount++;
-            var emailSent = await TrySendEmailAsync(
-                user.Id,
-                user.Email,
-                "Expired permit notification",
-                () => BuildExpiredVisaEmail(pendingEmails.Select(item => item.Employee)),
-                "expired-visa-notification",
-                cancellationToken);
-            if (emailSent)
-            {
-                var sentAt = DateTimeOffset.UtcNow;
-                foreach (var item in pendingEmails)
-                    item.Notification.EmailSentAt = sentAt;
                 await context.SaveChangesAsync(cancellationToken);
-                emailSentCount++;
             }
-            else emailFailureCount++;
         }
 
         logger.LogInformation(
@@ -306,6 +424,213 @@ public sealed class NotificationService(
         DeduplicationKey = key, CreatedAt = DateTimeOffset.UtcNow
     };
 
+    private async Task<bool> EnsureVisaExpiryNotificationAsync(
+        Employee employee,
+        ApplicationUser user,
+        string eventName,
+        string key,
+        CancellationToken cancellationToken)
+    {
+        var previousNotifications = await context.Set<Notification>()
+            .Where(notification =>
+                notification.UserId == user.Id &&
+                notification.DeduplicationKey.StartsWith($"visa-expiry:{employee.Id}:") &&
+                notification.DeduplicationKey != key)
+            .ToListAsync(cancellationToken);
+        var supersededChanged = false;
+        foreach (var previousNotification in previousNotifications)
+        {
+            if (previousNotification.DeliveryStatus == "Superseded" ||
+                previousNotification.DeliveryStatus == "Sent" ||
+                previousNotification.EmailSentAt.HasValue)
+                continue;
+
+            previousNotification.DeliveryStatus = "Superseded";
+            previousNotification.ClaimId = null;
+            previousNotification.ClaimedAt = null;
+            previousNotification.LeaseUntil = null;
+            previousNotification.LastFailure = "Superseded by permit expiry date change";
+            supersededChanged = true;
+        }
+        if (supersededChanged)
+            await context.SaveChangesAsync(cancellationToken);
+
+        var existing = await context.Set<Notification>().FirstOrDefaultAsync(
+            notification => notification.DeduplicationKey == key,
+            cancellationToken);
+        if (existing is not null)
+            return false;
+
+        var oldDay = eventName switch
+        {
+            "31-60" => "60",
+            "15-30" => "30",
+            "1-14" => "14",
+            _ => null
+        };
+        Notification? compatibleExisting = null;
+        if (oldDay is not null)
+        {
+            var oldKey = $"visa-expiry:{employee.Id}:{employee.PermitExpiryDate:yyyy-MM-dd}:{oldDay}:{user.Id}";
+            compatibleExisting = await context.Set<Notification>().FirstOrDefaultAsync(
+                notification => notification.DeduplicationKey == oldKey,
+                cancellationToken);
+        }
+
+        var compatibleSent = compatibleExisting is not null &&
+            (compatibleExisting.EmailSentAt.HasValue || compatibleExisting.DeliveryStatus == "Sent");
+        var notification = NewNotification(
+            user.Id,
+            eventName == "expired-today" ? "VisaExpiredToday" : "VisaExpiry",
+            eventName == "expired-today" ? "Permit Expired Today" : $"Permit expires in {eventName} days",
+            $"{employee.FullName} ({employee.EmployeeId}) has a permit expiring on {employee.PermitExpiryDate:yyyy-MM-dd}.",
+            key);
+        if (compatibleSent)
+        {
+            notification.DeliveryStatus = "Sent";
+            notification.EmailSentAt = compatibleExisting!.EmailSentAt;
+        }
+
+        context.Add(notification);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException exception)
+        {
+            if (!IsNotificationDeduplicationKeyViolation(exception))
+                throw;
+
+            context.Entry(notification).State = EntityState.Detached;
+            if (await HasDeduplicationKeyAsync(key, cancellationToken))
+                return false;
+
+            throw;
+        }
+    }
+
+    internal static bool IsNotificationDeduplicationKeyViolation(DbUpdateException exception)
+    {
+        var postgresException = exception.GetBaseException() as PostgresException;
+        return postgresException?.SqlState == PostgresErrorCodes.UniqueViolation &&
+            postgresException.ConstraintName == "IX_Notifications_DeduplicationKey";
+    }
+
+    private async Task<bool> HasDeduplicationKeyAsync(string key, CancellationToken cancellationToken) =>
+        await context.Set<Notification>().AsNoTracking().AnyAsync(
+            notification => notification.DeduplicationKey == key,
+            cancellationToken);
+
+    private async Task<Guid?> ClaimPendingVisaExpiryNotificationsAsync(
+        string userId,
+        string eventName,
+        DateOnly today,
+        CancellationToken cancellationToken)
+    {
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        var lockKey = $"visa-expiry-claim:{userId}:{eventName}";
+        await context.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock(hashtext({lockKey}))",
+            cancellationToken);
+
+        var now = DateTimeOffset.UtcNow;
+        var leaseUntil = now.AddMinutes(15);
+        var candidates = await context.Set<Notification>()
+            .Where(notification =>
+                notification.UserId == userId &&
+                notification.DeduplicationKey.EndsWith($":{eventName}:{userId}"))
+            .ToListAsync(cancellationToken);
+        var eligible = candidates.Where(notification =>
+                notification.DeliveryStatus == "Pending" ||
+                notification.DeliveryStatus == "Failed" ||
+                (notification.DeliveryStatus == "Processing" &&
+                 (!notification.LeaseUntil.HasValue || notification.LeaseUntil <= now)))
+            .ToList();
+
+        var employeeIds = eligible
+            .Select(notification => TryParseVisaExpiryKey(notification.DeduplicationKey)?.EmployeeId)
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToHashSet();
+        var employees = await context.Employees
+            .AsNoTracking()
+            .Where(employee => employeeIds.Contains(employee.Id))
+            .ToDictionaryAsync(employee => employee.Id, cancellationToken);
+        var superseded = new List<Notification>();
+        var claimable = new List<Notification>();
+        foreach (var notification in eligible)
+        {
+            var key = TryParseVisaExpiryKey(notification.DeduplicationKey);
+            if (!key.HasValue)
+            {
+                claimable.Add(notification);
+                continue;
+            }
+            if (!employees.TryGetValue(key.Value.EmployeeId, out var employee))
+            {
+                claimable.Add(notification);
+                continue;
+            }
+
+            var currentEvent = PermitExpiryRangeResolver.ResolveNotificationEvent(employee.PermitExpiryDate, today);
+            if (employee.PermitExpiryDate == key.Value.ExpiryDate &&
+                key.Value.EventName == eventName &&
+                currentEvent == eventName)
+            {
+                claimable.Add(notification);
+            }
+            else
+            {
+                superseded.Add(notification);
+            }
+        }
+
+        foreach (var notification in superseded)
+        {
+            notification.DeliveryStatus = "Superseded";
+            notification.ClaimId = null;
+            notification.ClaimedAt = null;
+            notification.LeaseUntil = null;
+            notification.LastFailure = "Superseded by permit expiry date change";
+        }
+        if (superseded.Count > 0)
+            await context.SaveChangesAsync(cancellationToken);
+
+        eligible = claimable;
+        if (eligible.Count == 0)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return null;
+        }
+
+        var claimId = Guid.NewGuid();
+        foreach (var notification in eligible)
+        {
+            notification.DeliveryStatus = "Processing";
+            notification.ClaimId = claimId;
+            notification.ClaimedAt = now;
+            notification.LeaseUntil = leaseUntil;
+            notification.LastAttemptAt = now;
+        }
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return claimId;
+    }
+
+    private static (Guid EmployeeId, DateOnly ExpiryDate, string EventName)? TryParseVisaExpiryKey(
+        string deduplicationKey)
+    {
+        var segments = deduplicationKey.Split(':', StringSplitOptions.RemoveEmptyEntries);
+        return segments.Length >= 4 &&
+            segments[0] == "visa-expiry" &&
+            Guid.TryParse(segments[1], out var employeeId) &&
+            DateOnly.TryParseExact(segments[2], "yyyy-MM-dd", out var expiryDate)
+            ? (employeeId, expiryDate, segments[3])
+            : null;
+    }
+
     private async Task<bool> TrySendEmailAsync(
         string userId,
         string recipientEmail,
@@ -335,17 +660,29 @@ public sealed class NotificationService(
         }
     }
 
-    private string BuildVisaExpiryEmail(int reminderPeriod, IEnumerable<Employee> employees) =>
-        BuildPermitEmail(
-            "Employees with Upcoming Permit Expiries",
-            $"The following employee(s) have permits approaching their expiry dates within the next {reminderPeriod} days.",
-            employees,
-            "employees");
+    private string BuildRangeVisaExpiryEmail(string eventName, DateOnly today, IEnumerable<Employee> employees)
+    {
+        var range = eventName switch
+        {
+            "31-60" => "31–60 days",
+            "15-30" => "15–30 days",
+            "1-14" => "1–14 days",
+            _ => "upcoming"
+        };
+        var employeeList = employees.ToList();
+        var description = $"The following employee(s) have permits in the {range} notification range.";
+        foreach (var employee in employeeList)
+        {
+            var daysRemaining = employee.PermitExpiryDate!.Value.DayNumber - today.DayNumber;
+            description += $" {employee.FullName} has {daysRemaining} day{(daysRemaining == 1 ? "" : "s")} remaining.";
+        }
+        return BuildPermitEmail($"Visa Expiry Reminder: {range}", description, employeeList, "employees");
+    }
 
-    private string BuildExpiredVisaEmail(IEnumerable<Employee> employees) =>
+    private string BuildExpiredTodayEmail(IEnumerable<Employee> employees) =>
         BuildPermitEmail(
-            "Employees with Expired Permits",
-            "The following employee(s) have permits that have expired.",
+            "Permit Expired Today",
+            "The following employee(s) have permits that expire today. Please review their permit status.",
             employees,
             "employees");
 

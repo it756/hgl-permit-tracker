@@ -11,4 +11,11 @@ public sealed class Notification
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? ReadAt { get; set; }
     public DateTimeOffset? EmailSentAt { get; set; }
+    public string DeliveryStatus { get; set; } = "Pending";
+    public DateTimeOffset? LastAttemptAt { get; set; }
+    public int FailureCount { get; set; }
+    public string? LastFailure { get; set; }
+    public Guid? ClaimId { get; set; }
+    public DateTimeOffset? ClaimedAt { get; set; }
+    public DateTimeOffset? LeaseUntil { get; set; }
 }

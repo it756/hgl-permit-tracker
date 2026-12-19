@@ -40,6 +40,7 @@ public interface IEmployeeRepository
     int pageSize,
     string? searchTerm,
     PermitStatus? permitStatus,
+    PermitExpiryRange? expiryRange,
     DateOnly today,
     CancellationToken cancellationToken);
 
