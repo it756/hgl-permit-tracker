@@ -141,3 +141,10 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 
 .proposal-heading-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 450px) { .proposal-heading-actions { justify-content: flex-start; } }
+
+.audit-pagination { width: 100%; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.audit-pagination > div { display: contents; }
+.audit-pagination > span { order: 1; color: #53656a; font-size: 12px; font-variant-numeric: tabular-nums; }
+.audit-pagination > div > button:first-child { order: 0; min-width: 88px; }
+.audit-pagination > div > button:last-child { order: 2; min-width: 88px; }
+@media (max-width: 420px) { .audit-pagination { gap: 7px; }.audit-pagination > div > button:first-child,.audit-pagination > div > button:last-child { min-width: 76px; padding-inline: 8px; } }

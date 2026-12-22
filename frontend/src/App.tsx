@@ -984,7 +984,7 @@ function AuditPage({ notify }: { notify: (text: string, tone?: ToastMessage['ton
         <div className="audit-meta">By {item.performedByName} <span>·</span> {item.performedByUserId}</div>
         {item.changes && <details className="proposal-details"><summary>View changed fields</summary><AuditChanges value={item.changes} /></details>}
       </article>)}</div>}
-      {result && result.totalPages > 1 && <div className="pagination"><span>Page {result.page} of {result.totalPages}</span><div><button className="button button-secondary button-small" disabled={page <= 1 || loading} onClick={() => setPage(current => current - 1)}>Previous</button><button className="button button-secondary button-small" disabled={page >= result.totalPages || loading} onClick={() => setPage(current => current + 1)}>Next</button></div></div>}
+      {result && result.totalPages > 1 && <div className="pagination audit-pagination"><span>Page {result.page} of {result.totalPages}</span><div><button className="button button-secondary button-small" disabled={page <= 1 || loading} onClick={() => setPage(current => current - 1)}>Previous</button><button className="button button-secondary button-small" disabled={page >= result.totalPages || loading} onClick={() => setPage(current => current + 1)}>Next</button></div></div>}
     </section>
   </>
 }
