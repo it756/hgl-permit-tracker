@@ -979,7 +979,7 @@ function AuditPage({ notify }: { notify: (text: string, tone?: ToastMessage['ton
 
   return <>
     <PageHeading eyebrow="RECORD HISTORY" title="Audit history" description="Review employee and sheet changes recorded by the system." />
-    <section className="surface users-panel">
+    <section className="surface users-panel audit-panel">
       <div className="toolbar">
         <div><strong>{result?.totalCount ?? 0} recorded operations</strong><span className="toolbar-sub"> · New changes appear at the top</span></div>
         <form className="search-box" onSubmit={event => { event.preventDefault(); setPage(1); setQuery(employeeId.trim()) }}>
