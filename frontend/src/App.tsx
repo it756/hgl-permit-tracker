@@ -957,24 +957,32 @@ function AuditPage({ notify }: { notify: (text: string, tone?: ToastMessage['ton
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<Page<AuditLog> | null>(null)
   const [loading, setLoading] = useState(true)
+  const requestSequence = useRef(0)
 
   const load = useCallback(async () => {
+    const requestId = ++requestSequence.current
     setLoading(true)
     try {
       const params = new URLSearchParams({ page: String(page), pageSize: '25' })
       if (query.trim()) params.set('employeeId', query.trim())
-      setResult(await apiRequest<Page<AuditLog>>(`/audit-logs?${params.toString()}`))
-    } catch (error) { notify(errorText(error), 'error') }
-    finally { setLoading(false) }
+      const nextResult = await apiRequest<Page<AuditLog>>(`/audit-logs?${params.toString()}`)
+      if (requestId === requestSequence.current) setResult(nextResult)
+    } catch (error) { if (requestId === requestSequence.current) notify(errorText(error), 'error') }
+    finally { if (requestId === requestSequence.current) setLoading(false) }
   }, [page, query, notify])
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (!result) return
+    if (result.totalPages === 0 && page !== 1) setPage(1)
+    else if (result.totalPages > 0 && page > result.totalPages) setPage(result.totalPages)
+  }, [page, result])
 
   return <>
     <PageHeading eyebrow="RECORD HISTORY" title="Audit history" description="Review employee and sheet changes recorded by the system." />
     <section className="surface users-panel">
       <div className="toolbar">
         <div><strong>{result?.totalCount ?? 0} recorded operations</strong><span className="toolbar-sub"> · New changes appear at the top</span></div>
-        <form className="search-box" onSubmit={event => { event.preventDefault(); setPage(1); setQuery(employeeId) }}>
+        <form className="search-box" onSubmit={event => { event.preventDefault(); setPage(1); setQuery(employeeId.trim()) }}>
           <span>⌕</span><input value={employeeId} onChange={event => setEmployeeId(event.target.value)} placeholder="Filter by employee ID" aria-label="Filter by employee ID" />
           <button className="text-button" type="submit">Search</button>
         </form>
@@ -984,7 +992,11 @@ function AuditPage({ notify }: { notify: (text: string, tone?: ToastMessage['ton
         <div className="audit-meta">By {item.performedByName} <span>·</span> {item.performedByUserId}</div>
         {item.changes && <details className="proposal-details"><summary>View changed fields</summary><AuditChanges value={item.changes} /></details>}
       </article>)}</div>}
-      {result && result.totalPages > 1 && <div className="pagination"><span>Page {result.page} of {result.totalPages}</span><div><button className="button button-secondary button-small" disabled={page <= 1 || loading} onClick={() => setPage(current => current - 1)}>Previous</button><button className="button button-secondary button-small" disabled={page >= result.totalPages || loading} onClick={() => setPage(current => current + 1)}>Next</button></div></div>}
+      {result && result.totalPages > 0 && <nav className="audit-pagination" aria-label="Audit history pages">
+        <button className="button button-secondary audit-page-button" disabled={result.page <= 1 || loading} onClick={() => setPage(current => Math.max(1, current - 1))}>Previous</button>
+        <p className="audit-page-indicator" aria-live="polite">Page <strong>{result.page}</strong> <span>of</span> <strong>{result.totalPages}</strong></p>
+        <button className="button button-secondary audit-page-button" disabled={result.page >= result.totalPages || loading} onClick={() => setPage(current => Math.min(result.totalPages, current + 1))}>Next</button>
+      </nav>}
     </section>
   </>
 }
